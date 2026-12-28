@@ -186,8 +186,8 @@
       <div id="layoutWrap"><svg id="layout"></svg></div>
       <div id="park"></div>
       <div class="legend">
-        <span><i style="background:#dccdf0;border:1.5px solid #8463b0"></i>색이 채워진 칸 = 실물 준비 완료 (색 = 담당 세부)</span>
-        <span><i style="background:#fff;border:1.5px dashed #8a94a3"></i>흰 칸 + 점선 = 준비 전</span>
+        <span><i style="background:#dccdf0;border:1.5px solid #8463b0"></i>색이 채워진 칸 = 장비 준비 완료 (색 = 담당 세부)</span>
+        <span><i style="background:#fff;border:1.5px dashed #8a94a3"></i>흰 칸 + 점선 = 장비 준비 전</span>
         <span><i style="background:#e8710a"></i>주황 = 지금 쓰는 장비</span>
         <span><i style="background:#1d2430;border-radius:6px;width:22px"></i>검은 숫자 = 사용 횟수</span>
       </div>
@@ -586,8 +586,8 @@ function renderReadySum(used){
   const ok = placed.filter(u=>READY[u]), no = placed.filter(u=>!READY[u]);
   const inPath = no.filter(u=>used.has(u));
   document.getElementById('readySum').innerHTML =
-    `<span class="dot" style="background:#0b8043"></span><b>장비 ${placed.length}대 중 ${ok.length}대 실물 준비 완료</b>`+
-    (no.length ? ` · 준비 전 ${no.length}대: ${no.map(u=>UNITS[u].short).join(', ')}` : '')+
+    `<span class="dot" style="background:#0b8043"></span><b>장비 ${placed.length}대 중 ${ok.length}대 장비 준비 완료</b>`+
+    (no.length ? ` · 장비 준비 전 ${no.length}대: ${no.map(u=>UNITS[u].short).join(', ')}` : '')+
     (inPath.length ? ` <span style="color:#6b7685">(이 중 ${inPath.length}대는 지금 경로에서 사용 — 시뮬레이션에는 그대로 포함됩니다)</span>` : '');
 }
 // 배치 case 카드
@@ -674,16 +674,17 @@ function renderLayout(){
       const dash = selected ? '7 4' : (ready ? '' : '8 5');
       h += `<g class="unit" data-row="${row}" data-i="${i}" opacity="${tot||editing?1:0.45}">`+
            `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="${ready?G.fill:'#fff'}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
-      const lines = U.name, ly = y+UH/2 - (lines.length-1)*7 + 10;
+      const lines = U.name, ly = y+UH/2 - (lines.length-1)*7 + 2;
       lines.forEach((t,k)=>{ h += `<text x="${x+w/2}" y="${ly+k*14}" text-anchor="middle" font-size="${k?10.5:12.5}" ${k?'fill="#444"':'font-weight="700"'}>${esc(t)}</text>`; });
       // 담당 세부 표시
       h += `<rect x="${x+7}" y="${y+7}" width="40" height="18" rx="5" fill="#fff" stroke="${G.stroke}" stroke-width="1.2"/><text x="${x+27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">${U.g}세부</text>`;
       // 누적 사용 횟수
       h += `<rect x="${x+w-47}" y="${y+7}" width="40" height="18" rx="9" fill="${n?INK:'#fff'}" stroke="${INK}" stroke-width="1"/><text x="${x+w-27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="${n?'#fff':INK}">${n}회</text>`;
-      // 준비 전인 장비에만 표시합니다 (준비 완료는 색이 채워진 것으로 구분)
-      if(!ready) h += `<rect x="${x+7}" y="${y+UH-25}" width="58" height="18" rx="5" fill="#fff" stroke="#8a94a3" stroke-width="1.2" stroke-dasharray="4 3"/>`+
-           `<text x="${x+36}" y="${y+UH-12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6b7685">준비 전</text>`;
-      h += `<title>${esc(U.short)} (${U.g}세부) — ${ready?'실물 준비 완료':'실물 준비 전'} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
+      // 장비 준비 완료 / 장비 준비 전
+      { const lw = ready ? 82 : 76;
+        h += `<rect x="${x+7}" y="${y+UH-25}" width="${lw}" height="18" rx="5" fill="${ready?'#e8f3ec':'#fff'}" stroke="${ready?'#0b8043':'#8a94a3'}" stroke-width="1.2" ${ready?'':'stroke-dasharray="4 3"'}/>`+
+             `<text x="${x+7+lw/2}" y="${y+UH-12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ready?'#0b8043':'#6b7685'}">${ready?'장비 준비 완료':'장비 준비 전'}</text>`; }
+      h += `<title>${esc(U.short)} (${U.g}세부) — ${ready?'장비 준비 완료':'장비 준비 전'} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
       if(lab){ const bw=100, bx=x+w/2-bw/2, by = row==='top' ? y+UH-8 : y-12;
         over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${x+w/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`; }
     }
@@ -917,7 +918,7 @@ $('readyBtn').onclick = ()=>{
   $('readyBtn').classList.toggle('on', readyMode);
   $('readyBtn').textContent = readyMode ? '✔ 표시 완료' : '실물 준비 표시';
   $('editHint').style.display = readyMode ? 'block' : (editing?'block':'none');
-  if(readyMode) $('editHint').innerHTML = '<b>장비를 클릭하면 「실물 준비 완료 ↔ 준비 전」이 바뀝니다.</b> 지금 값은 2026-12-28 기준 5세부·3세부 장비만 준비 완료로 넣어 둔 것이고, 바꾼 내용은 이 브라우저에만 저장됩니다.';
+  if(readyMode) $('editHint').innerHTML = '<b>장비를 클릭하면 「장비 준비 완료 ↔ 장비 준비 전」이 바뀝니다.</b> 지금 값은 2026-12-28 기준 5세부·3세부 장비만 준비 완료로 넣어 둔 것이고, 바꾼 내용은 이 브라우저에만 저장됩니다.';
   else refreshEdit();
 };
 $('park').addEventListener('click', e=>{
