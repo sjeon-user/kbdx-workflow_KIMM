@@ -271,7 +271,8 @@ const UNITS = {
   STO:  {name:['Sample Storage','Refrigerator','(내부시약)'], short:'Sample Storage (시약)', g:5, span:1, c:'#3949ab'},
   CPK:  {name:['Colony Picker','(2모듈)'], short:'Colony Picker', g:3, span:2, c:'#e53935'},
   MPR:  {name:['Microplate Reader'], short:'Microplate Reader', g:5, span:1, c:'#9e9e9e'},
-  MIC:  {name:['Microscope','Barcode'], short:'Microscope/Barcode', g:5, span:1, c:'#bdbdbd'}
+  MIC:  {name:['Microscope','Barcode'], short:'Microscope/Barcode', g:5, span:1, c:'#bdbdbd'},
+  INC2: {name:['Incubator'], short:'Incubator', g:5, span:1, c:'#ef6c00'}
 };
 const PITCH = 1000; // mm, 큐비컬 1칸
 const NR = 1;       // SCARA 로봇 대수 — 1대가 이어 붙인 레일 전체를 다닙니다
@@ -283,15 +284,15 @@ const T_PICK = 4, T_PLACE = 4; // s, 집고 놓는 데 걸리는 시간 (가정)
    현미경(MIC)과 microplate reader(MPR)를 각각 하나의 큐비컬로 배치했습니다. */
 const CASES = [
   {key:'A', name:'A. 기계연 배치 (레일 3,2만 사용) · 기본', note:'v1.2 문서의 기계연 배치에 현미경과 microplate reader를 이어 붙인 배치 — 비교의 출발점',
-   cols:8, top:['CEN','LH8','LH96','SHK',null,'PEX','PEX','MIC'], bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK','MPR']},
+   cols:8, top:['CEN','LH8','LH96','SHK','INC2','PEX','PEX','MIC'], bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK','MPR']},
   {key:'B', name:'B. 액체 핸들러 중앙 집중', note:'가장 많이 쓰이는 액체 핸들러 2대를 가운데에 두고 시약·소모품을 양옆에 배치',
-   cols:8, top:['CEN','STO','LH8','LH96','SHK','PEX','PEX','MIC'], bot:['SEAL','CAP','HOTEL','PCR','CPK','CPK',null,'MPR']},
+   cols:8, top:['CEN','STO','LH8','LH96','SHK','PEX','PEX','MIC'], bot:['SEAL','CAP','HOTEL','PCR','CPK','CPK','INC2','MPR']},
   {key:'C', name:'C. 이송 빈도 기반 (왕복 최소화)', note:'서로 자주 오가는 짝(시약↔캡·핸들러, 씰러↔인큐베이터)을 붙인 배치',
-   cols:8, top:['CEN','CAP','LH8','LH96','SEAL','SHK','CPK','CPK'], bot:['MIC','STO','HOTEL',null,'PCR','MPR','PEX','PEX']},
+   cols:8, top:['CEN','CAP','LH8','LH96','SEAL','SHK','CPK','CPK'], bot:['MIC','STO','HOTEL','INC2','PCR','MPR','PEX','PEX']},
   {key:'D', name:'D. 동선 양 끝 최소화', note:'한 대가 레일 전체를 다니므로, 자주 쓰는 장비를 가운데에 모아 끝까지 가는 일을 줄인 배치',
-   cols:8, top:['STO','CAP','LH8','CEN','SEAL','LH96','SHK','MIC'], bot:['HOTEL','PCR','MPR',null,'PEX','PEX','CPK','CPK']},
+   cols:8, top:['STO','CAP','LH8','CEN','SEAL','LH96','SHK','MIC'], bot:['HOTEL','PCR','MPR','INC2','PEX','PEX','CPK','CPK']},
   {key:'E', name:'E. 세부별 그룹화', note:'담당 세부끼리 모아 배치 — 장비 반입과 유지보수에 유리하지만 동선은 길어집니다',
-   cols:8, top:['PEX','PEX',null,'CPK','CPK','CEN','SEAL','MIC'], bot:['LH8','LH96','HOTEL','STO','CAP','PCR','SHK','MPR']}
+   cols:8, top:['PEX','PEX','INC2','CPK','CPK','CEN','SEAL','MIC'], bot:['LH8','LH96','HOTEL','STO','CAP','PCR','SHK','MPR']}
 ];
 const DEFAULT_LAYOUT = {cols:CASES[0].cols, top:CASES[0].top.slice(), bot:CASES[0].bot.slice(), park:[]};
 const HOME = 'HOTEL';
@@ -304,6 +305,7 @@ Object.keys(UNITS).forEach(k=>{
   if(U.parts) U.parts.forEach(pt=>{ READY_DEFAULT[pt.key] = (pt.g===5 || pt.g===3) ? 1 : 0; });
   else READY_DEFAULT[k] = (U.g===5 || U.g===3) ? 1 : 0;
 });
+READY_DEFAULT.INC2 = 0;   // 별도 Incubator (5세부) — 실물 준비 전
 // 칸 하나의 준비 상태: 'full' | 'part' | 'none'
 function readyState(id){
   const U = UNITS[id];
@@ -475,7 +477,7 @@ const ALL = RAW.map(r=>{
 /* ===================== 상태 ===================== */
 let L = loadLayout();
 let READY = loadReady();
-let caseKey = localStorage.getItem('kbdx-case-v4') || 'A';
+let caseKey = localStorage.getItem('kbdx-case-v5') || 'A';
 let wfOn = new Set([1,2,3,4,5,6,7,8]);
 let withInf = true;
 let steps = [];      // 현재 선택된 프로토콜
@@ -487,10 +489,10 @@ let playing = false, animId = 0, editing = false, readyMode = false, sel = null,
 let CARRY = '';      // 지금 로봇이 들고 있는 소모품 이름
 
 function loadLayout(){
-  try{ const s = JSON.parse(localStorage.getItem('kbdx-layout-v4')); if(s && s.top && s.bot) return s; }catch(e){}
+  try{ const s = JSON.parse(localStorage.getItem('kbdx-layout-v5')); if(s && s.top && s.bot) return s; }catch(e){}
   return JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
 }
-function saveLayout(){ try{ localStorage.setItem('kbdx-layout-v4', JSON.stringify(L)); localStorage.setItem('kbdx-case-v4', caseKey); }catch(e){} }
+function saveLayout(){ try{ localStorage.setItem('kbdx-layout-v5', JSON.stringify(L)); localStorage.setItem('kbdx-case-v5', caseKey); }catch(e){} }
 function loadReady(){
   try{ const s = JSON.parse(localStorage.getItem('kbdx-ready-v1')); if(s) return Object.assign({}, READY_DEFAULT, s); }catch(e){}
   return Object.assign({}, READY_DEFAULT);
