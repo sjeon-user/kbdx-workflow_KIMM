@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>K-BDX/AI 워크플로 시뮬레이션 (v1.2 기준)</title>
+<meta name="description" content="바이오파운드리 자동화 라인의 프로토콜을 한 스텝씩 재생하는 시뮬레이터. 레일 위 SCARA 로봇이 장비 사이를 오가는 동선과 장비별 누적 사용 횟수를 배치도와 통계 표, 그래프로 보여 줍니다. 장비 배치를 바꿔 보며 이동 거리를 비교할 수 있습니다. Lab automation workflow simulator.">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --bg:#f5f6f8; --panel:#fff; --line:#dfe3e8; --ink:#1d2430; --mute:#6b7685;
+    --accent:#e8710a; --from:#1a73e8; --to:#0b8043;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Malgun Gothic","맑은 고딕",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:13px}
+  header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{font-size:16px;margin:0 8px 0 0}
+  .chips{display:flex;flex-wrap:wrap;gap:4px}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:14px;padding:3px 10px;cursor:pointer;font-size:12px;user-select:none}
+  .chip.on{background:#1d2430;color:#fff;border-color:#1d2430}
+  select,button{font:inherit}
+  button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer}
+  button:hover{background:#f0f2f5}
+  button.primary{background:#1d2430;color:#fff;border-color:#1d2430}
+  button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px 16px;align-items:start}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .panel h2{font-size:13px;margin:0 0 8px;color:var(--mute);font-weight:600}
+  #layoutWrap{overflow-x:auto}
+  #layout{display:block;width:100%;min-width:760px;height:auto}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+  .controls input[type=range]{flex:1;min-width:160px}
+  #now{margin-top:10px;display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:start}
+  #nowText{font-size:14px;line-height:1.5}
+  #nowText .id{font-weight:700;margin-right:6px}
+  .tag{display:inline-block;border-radius:4px;padding:1px 6px;font-size:11px;margin-right:4px;color:#fff}
+  .tag.m{background:var(--from)} .tag.o{background:var(--accent)} .tag.inf{background:#8e24aa}
+  .kpis{display:flex;gap:14px;text-align:right;white-space:nowrap}
+  .kpi b{display:block;font-size:16px}
+  .kpi span{color:var(--mute);font-size:11px}
+  #steps{max-height:calc(100vh - 110px);overflow:auto;position:sticky;top:8px}
+  .wfh{font-weight:700;margin:10px 0 2px;padding:4px 6px;background:#eef1f5;border-radius:6px}
+  .uoh{color:var(--mute);margin:6px 0 2px 4px;font-size:12px;font-weight:600}
+  .st{display:grid;grid-template-columns:52px 18px 1fr;gap:4px;padding:3px 6px;border-radius:6px;cursor:pointer;line-height:1.4;font-size:12px}
+  .st:hover{background:#f0f2f5}
+  .st.done{color:#9aa3af}
+  .st.cur{background:#fff3e6;outline:1.5px solid var(--accent);color:var(--ink)}
+  .st .sid{font-variant-numeric:tabular-nums;font-weight:600}
+  .tabs{display:flex;gap:4px;margin-bottom:10px;flex-wrap:wrap}
+  .tabs button.sel{background:#1d2430;color:#fff;border-color:#1d2430}
+  table{border-collapse:collapse;font-size:12px}
+  th,td{border:1px solid var(--line);padding:3px 6px;text-align:center;font-variant-numeric:tabular-nums}
+  th{background:#f3f5f8;font-weight:600}
+  td.l,th.l{text-align:left;white-space:nowrap}
+  td small{color:#9aa3af}
+  .barrow{display:grid;grid-template-columns:190px 1fr 90px;gap:8px;align-items:center;margin:3px 0}
+  .bar{position:relative;height:18px;background:#f0f2f5;border-radius:4px;overflow:hidden}
+  .bar i{position:absolute;top:0;height:100%}
+  .bar .tot{border:1.5px dashed #b6bdc8;background:transparent;border-radius:4px;left:0}
+  .legend{display:flex;gap:12px;flex-wrap:wrap;color:var(--mute);font-size:12px;margin:6px 0}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+  .warn{background:#fdecea;border:1px solid #f5c2bd;color:#8a1c12;border-radius:8px;padding:6px 10px;margin-bottom:8px;display:none}
+  .hint{color:var(--mute);font-size:12px;margin-top:6px;line-height:1.5}
+  #park{display:none;margin-top:8px;padding:8px;border:1.5px dashed #b6bdc8;border-radius:8px;min-height:44px;cursor:pointer}
+  #park .pk{display:inline-block;border:1.5px solid #888;border-radius:8px;padding:4px 10px;margin:2px 4px;cursor:pointer}
+  #park .pk.sel{outline:3px solid var(--accent)}
+  .unit{cursor:default}
+  .edit .unit{cursor:pointer}
+  @keyframes pulse{0%,100%{stroke-opacity:1}50%{stroke-opacity:.25}}
+  .pulse{animation:pulse 1s infinite}
+  @media(max-width:1100px){main{grid-template-columns:1fr}#steps{position:static;max-height:420px}}
+
+  /* ---- v2: 가독성 개선 ---- */
+  body{font-size:14px}
+  header{align-items:flex-start;flex-direction:column;gap:8px}
+  header h1{font-size:18px}
+  .sub{color:var(--mute);margin-top:2px}
+  .opts{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+  .optl{color:var(--mute);font-size:12px}
+  .panel h2{font-size:14px;color:var(--ink);font-weight:700}
+  .h2s{color:var(--mute);font-weight:400;font-size:12px}
+  #stages{display:flex;gap:3px;margin-bottom:10px;cursor:pointer}
+  .sg{position:relative;height:32px;background:#e9edf2;border-radius:6px;overflow:hidden;min-width:0}
+  .sg i{position:absolute;left:0;top:0;height:100%;background:#b9c3cf}
+  .sg.on{outline:2px solid var(--accent)}
+  .sg.on i{background:#f7b877}
+  .sg span{position:relative;display:block;padding:0 7px;line-height:32px;font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sg.fin span::before{content:"✓ "}
+  .controls{margin:0 0 10px}
+  .controls button{padding:7px 12px}
+  .controls .primary{padding:7px 20px;font-weight:700}
+  #pos{font-weight:700;margin-left:auto}
+  .keys{color:var(--mute);font-size:12px}
+  #now{display:block;margin:0 0 14px;background:#fff8ef;border:1px solid #f6d7b3;border-radius:10px;padding:10px 14px;min-height:104px}
+  .big{font-size:18px;font-weight:700;line-height:1.7;margin:2px 0}
+  .meta{color:#4b5563;font-size:13px;line-height:1.6}
+  .pA,.pB{color:#fff;border-radius:6px;padding:2px 9px;white-space:nowrap}
+  .pA{background:#1d2430} .pB{background:var(--accent)}
+  .maphead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+  .edithint{background:#eef4ff;border:1px solid #c9dcff;border-radius:8px;padding:6px 10px;margin:0 0 6px;color:var(--ink)}
+  .legend{align-items:center;gap:6px 14px;margin:8px 0 0}
+  .legend .sep{width:1px;height:14px;background:var(--line)}
+  .kpis{justify-content:flex-start;gap:10px;margin-top:12px;text-align:left;flex-wrap:wrap}
+  .kpi{background:#f3f5f8;border-radius:8px;padding:6px 14px;min-width:130px}
+  .kpi b{font-size:18px}
+  .kpi span{font-size:12px}
+  .sp{display:inline-block;border:1px solid;border-radius:4px;font-size:11px;font-weight:700;padding:0 5px;margin-right:4px;color:#1d2430}
+  .barrow{grid-template-columns:230px 1fr 80px 190px}
+  .brk{color:var(--mute);font-size:12px}
+  .st{font-size:12.5px}
+  @media(max-width:700px){.barrow{grid-template-columns:170px 1fr 70px}.brk{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>K-BDX/AI 워크플로 시뮬레이션</h1>
+    <div class="sub">프로토콜을 한 스텝씩 진행하면서 로봇(SCARA)이 어디로 움직이고, 어떤 장비가 몇 번 쓰이는지 보여 줍니다.</div>
+  </div>
+  <div class="opts">
+    <label><b>진행 경로</b>
+      <select id="preset">
+        <option value="1,2,3,4,5,6,7,8">전체 (1→8 순서대로)</option>
+        <option value="1,2,3,4,6,8">DNA 추출 불필요 (1·2·3·4·6·8)</option>
+        <option value="1,2,3,4,6,7">DNA 추출 경로 (1·2·3·4·6·7)</option>
+        <option value="1,2,3,4,5,6,7">PCR 확인 + 추출 (1~7)</option>
+      </select>
+    </label>
+    <span class="optl">포함할 단계 (클릭해서 켜고 끄기)</span>
+    <div class="chips" id="wfChips"></div>
+    <label title="문서에 적혀 있지 않지만 동선상 꼭 필요한 이송 2건(4.2 destination plate, 7.1 deep well plate)을 포함합니다"><input type="checkbox" id="inferred" checked> 문서에 빠진 이송 스텝 보완</label>
+  </div>
+</header>
+
+<main>
+  <div>
+    <div class="panel">
+      <div class="warn" id="warn"></div>
+      <h2>① 진행 상황 <span class="h2s">— 막대를 클릭하면 그 지점으로 이동합니다</span></h2>
+      <div id="stages"></div>
+      <div class="controls">
+        <button id="first">⏮ 처음</button>
+        <button id="prev">◀ 이전 스텝</button>
+        <button id="play" class="primary">▶ 재생</button>
+        <button id="next">다음 스텝 ▶</button>
+        <button id="last">끝 ⏭</button>
+        <label>재생 속도 <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+        <span id="pos"></span>
+        <span class="keys">키보드: ← → 한 스텝, Space 재생</span>
+      </div>
+      <div id="now"><div id="nowText"></div></div>
+
+      <div class="maphead">
+        <h2 style="margin:0">② 장비 배치도 <span class="h2s">— 위에서 본 모습, 가운데가 로봇 레일</span></h2>
+        <div style="display:flex;gap:6px;align-items:center">
+          <span id="editTools" style="display:none">
+            열 수 <button id="colMinus">−</button> <b id="colN"></b> <button id="colPlus">+</button>
+            <button id="resetLayout">기본 배치로</button>
+          </span>
+          <button id="editBtn">배치 편집</button>
+        </div>
+      </div>
+      <div class="hint edithint" id="editHint" style="display:none"></div>
+      <div id="layoutWrap"><svg id="layout"></svg></div>
+      <div id="park"></div>
+      <div class="legend">
+        <span><b>담당 세부</b></span>
+        <span><i style="background:#d9d9d9;border:1px solid #444"></i>1세부</span>
+        <span><i style="background:#c9dcff;border:1px solid #4a78c8"></i>2세부</span>
+        <span><i style="background:#ffc9c9;border:1px solid #c94a4a"></i>3세부</span>
+        <span><i style="background:#dcf7b4;border:1px solid #8ab648"></i>4세부</span>
+        <span><i style="background:#dccdf0;border:1px solid #8463b0"></i>5세부</span>
+        <span class="sep"></span>
+        <span><i style="background:#1d2430"></i>① 로봇이 꺼내는 곳</span>
+        <span><i style="background:#e8710a"></i>② 로봇이 놓는 곳 / 작동 중인 장비</span>
+        <span><i style="background:#1d2430;border-radius:6px;width:22px"></i>검은 숫자 = 지금까지 사용 횟수</span>
+        <span><i style="background:rgba(232,113,10,.35)"></i>레일의 주황 = 자주 지나간 구간</span>
+        <span>흐린 장비 = 이 경로에서 안 씀</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><b id="kMoves">0</b><span>로봇이 옮긴 횟수</span></div>
+        <div class="kpi"><b id="kDist">0</b><span>로봇 총 이동 거리 (m)</span></div>
+        <div class="kpi"><b id="kLoad">0</b><span>물건을 들고 이동 (m)</span></div>
+        <div class="kpi"><b id="kEmpty">0</b><span>빈손으로 이동 (m)</span></div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:12px">
+      <h2>③ 장비 사용 통계 <span class="h2s">— 위에서 진행한 지점까지 집계됩니다</span></h2>
+      <div class="tabs" id="tabs">
+        <button data-t="bar" class="sel">장비별 사용 횟수</button>
+        <button data-t="mat">단계별 사용 표</button>
+        <button data-t="line">누적 그래프</button>
+        <button data-t="path">로봇 동선</button>
+      </div>
+      <div id="tab"></div>
+    </div>
+  </div>
+
+  <div class="panel" id="steps"></div>
+</main>
+
+<script>
+/* ===================== 장비 정의 ===================== */
+const GROUP = {
+  1:{fill:'#d9d9d9',stroke:'#444'}, 2:{fill:'#c9dcff',stroke:'#4a78c8'}, 3:{fill:'#ffc9c9',stroke:'#c94a4a'},
+  4:{fill:'#dcf7b4',stroke:'#8ab648'}, 5:{fill:'#dccdf0',stroke:'#8463b0'}, 0:{fill:'#bfeefb',stroke:'#3aa7c4'}
+};
+const UNITS = {
+  CEN:  {name:['Centrifuge','(Plate spindown)'], short:'Centrifuge', g:5, span:1, c:'#6d4c41'},
+  CAP:  {name:['Cap/Decap','LH Prep'], short:'Cap/Decap', g:5, span:1, c:'#8e24aa'},
+  LH8:  {name:['Liquid Handler','8 channel'], short:'Liquid Handler 8ch', g:4, span:1, c:'#7cb342'},
+  LH96: {name:['Liquid Handler','96 channel'], short:'Liquid Handler 96ch', g:4, span:1, c:'#2e7d32'},
+  INC:  {name:['Shaking Incubator','(x20 96WP)'], short:'Shaking Incubator (96WP)', g:5, span:1, c:'#f4511e'},
+  FER:  {name:['Shaking Incubator','(6 Well) 병렬배양'], short:'병렬 배양 (6 Well)', g:2, span:1, c:'#1e88e5'},
+  PEX:  {name:['Plasmid Extraction','(2모듈)'], short:'Plasmid Extraction', g:1, span:2, c:'#546e7a'},
+  SEAL: {name:['Plate Seal/Peel'], short:'Plate Seal/Peel', g:5, span:1, c:'#d81b60'},
+  PCR:  {name:['PCR','(Thermocycler)'], short:'PCR', g:5, span:1, c:'#00acc1'},
+  HOTEL:{name:['Plate Hotel','(내부소모품)'], short:'Plate Hotel (소모품)', g:5, span:1, c:'#fb8c00'},
+  STO:  {name:['Sample Storage','Refrigerator','(내부시약)'], short:'Sample Storage (시약)', g:5, span:1, c:'#3949ab'},
+  CPK:  {name:['Colony Picker','(2모듈)'], short:'Colony Picker', g:3, span:2, c:'#e53935'},
+  MPR:  {name:['Microplate','Reader'], short:'Microplate Reader', g:5, span:1, c:'#9e9e9e'},
+  MIC:  {name:['Microscope','Barcode'], short:'Microscope/Barcode', g:5, span:1, c:'#bdbdbd'}
+};
+const DEFAULT_LAYOUT = {
+  cols:7,
+  top:['CEN','LH8','LH96','INC','FER','PEX','PEX'],
+  bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK'],
+  park:['MPR','MIC']
+};
+const PITCH = 1000; // mm, 큐비컬 1칸 (7000mm / 7칸)
+const HOME = 'HOTEL';
+
+/* ===================== 프로토콜 (v1.2 세부 동작 시퀀스) ===================== */
+const WF = {1:'DNA 조립',2:'형질 전환',3:'고체 배양',4:'콜로니 피킹',5:'타겟 DNA 증폭 (PCR)',6:'액체 세포 배양',7:'플라스미드 DNA 추출',8:'균주 발효'};
+const UO = {'1.1':'액체 분주 (시약 분주)','1.2':'Thermocycling (DNA 조립)','2.1':'액체 분주 (시약 분주)','2.2':'Heat shock 및 Recovery','3.1':'배양','4.1':'액체 분주 (destination plate 준비)','4.2':'콜로니 피킹','5.1':'액체 분주','5.2':'Thermocycling','6.1':'액체 배양','7.1':'DNA 추출','8.1':'균주 발효'};
+// 유닛오퍼레이션별 액체 핸들러 배정 (용도별 자동 배정)
+const LHMAP = {'1.1':'LH8','1.2':'LH8','2.1':'LH96','2.2':'LH96','3.1':'LH96','4.1':'LH96','4.2':'LH96','5.1':'LH8','5.2':'LH8','6.1':'LH96','7.1':'LH96','8.1':'LH8'};
+// [문서 번호, 종류(m=이송/o=장비 동작), 출발 또는 장비, 도착, 이송물, 설명, 보완 여부]
+const RAW = [
+['1.1.1','m','HOTEL','LH','v-bottom plate','DNA 조립용 v-bottom well plate를 액체 핸들러로 이송'],
+['1.1.2','m','STO','CAP','시약 튜브','Ligase buffer·DNA ligase·BsaI-HFII·DNA part·DW 튜브를 캡/디캡으로 이송'],
+['1.1.3','o','CAP',,,'튜브 캡 개방'],
+['1.1.4','m','CAP','LH','시약 튜브','튜브를 액체 핸들러로 이송'],
+['1.1.5','o','LH',,,'각 well에 시약 5종 순차 분주 (총 10 μl)'],
+['1.1.6','o','LH',,,'mixing 기능으로 혼합'],
+['1.1.7','m','LH','CEN','v-bottom plate','plate를 plate centrifuge로 이송'],
+['1.1.8','o','CEN',,,'spindown (버블 제거)'],
+['1.1.9','m','LH','CAP','시약 튜브','분주 완료된 튜브를 캡/디캡으로 이송'],
+['1.1.10','o','CAP',,,'튜브 캡 닫기'],
+['1.1.11','m','CAP','STO','시약 튜브','튜브를 내부시약적재장비로 반환'],
+['1.2.1','o','PCR',,,'thermocycler 37℃ 설정'],
+['1.2.2','m','CEN','SEAL','v-bottom plate','plate를 씰러로 이송'],
+['1.2.3','o','SEAL',,,'증발 방지용 film sealing'],
+['1.2.4','m','SEAL','PCR','v-bottom plate','plate를 thermocycler로 이송'],
+['1.2.5','m','PCR','PCR','v-bottom plate','plate를 thermocycler 블록 위에 안착'],
+['1.2.6','o','PCR',,,'37℃ 10분 반응'],
+['1.2.7','o','PCR',,,'37℃ 5분 ↔ 16℃ 5분 사이클 60회'],
+['1.2.8','o','PCR',,,'75℃ 5분 처리'],
+['1.2.9','o','PCR',,,'thermocycler 80℃ 설정'],
+['1.2.10','o','PCR',,,'80℃ 10분 처리'],
+['1.2.11','o','PCR',,,'4℃ 설정, 반응 종료'],
+['1.2.12','m','PCR','CEN','v-bottom plate','plate를 plate centrifuge로 이송'],
+['1.2.13','o','CEN',,,'spindown (수증기 제거)'],
+['1.2.14','m','CEN','SEAL','v-bottom plate','plate를 필러로 이송'],
+['1.2.15','o','SEAL',,,'film peeling'],
+
+['2.1.1','m','SEAL','LH','v-bottom plate','DNA가 담긴 plate를 액체 핸들러로 이송'],
+['2.1.2','m','STO','CAP','competent cell 튜브','competent cell 튜브를 캡/디캡으로 이송'],
+['2.1.3','o','CAP',,,'튜브 캡 개방'],
+['2.1.4','m','CAP','LH','competent cell 튜브','튜브를 액체 핸들러로 이송'],
+['2.1.5','o','LH',,,'각 well에 competent cell 50 μl 분주'],
+['2.1.6','o','LH',,,'저속 mixing'],
+['2.1.7','m','LH','CAP','competent cell 튜브','튜브를 캡/디캡으로 이송'],
+['2.1.8','o','CAP',,,'튜브 캡 닫기'],
+['2.1.9','m','CAP','STO','competent cell 튜브','튜브를 내부시약적재장비로 반환'],
+['2.2.1','o','LH',,,'cooling rack 0℃ 세팅'],
+['2.2.2','o','LH',,,'heating rack 1 42℃ 세팅'],
+['2.2.3','o','LH',,,'자체 그리퍼로 plate를 cooling rack으로 이동'],
+['2.2.4','o','LH',,,'cooling rack에서 30분 incubation'],
+['2.2.5','m','STO','CAP','SOC medium 튜브','(incubation 중) SOC medium 튜브를 캡/디캡으로 이송'],
+['2.2.6','o','CAP',,,'(incubation 중) SOC 튜브 캡 개방'],
+['2.2.7','m','CAP','LH','SOC medium 튜브','(incubation 중) SOC 튜브를 액체 핸들러로 이송'],
+['2.2.8','m','HOTEL','LH','one-well plate','(incubation 중) recovery용 one-well plate를 액체 핸들러로 이송'],
+['2.2.9','o','LH',,,'(incubation 중) SOC medium을 one-well plate에 옮겨 담기'],
+['2.2.10','m','LH','CAP','SOC medium 튜브','(incubation 중) SOC 튜브를 캡/디캡으로 이송'],
+['2.2.11','o','CAP',,,'(incubation 중) SOC 튜브 캡 닫기'],
+['2.2.12','m','CAP','STO','SOC medium 튜브','(incubation 중) SOC 튜브를 내부시약적재장비로 반환'],
+['2.2.13','o','LH',,,'자체 그리퍼로 plate를 heating rack 1으로 이동'],
+['2.2.14','o','LH',,,'42℃ 90초 heat shock'],
+['2.2.15','o','LH',,,'자체 그리퍼로 plate를 cooling rack으로 이동'],
+['2.2.16','o','LH',,,'cooling rack에서 3분 incubation'],
+['2.2.17','o','LH',,,'각 well에 SOC medium 80 μl 분주'],
+['2.2.18','o','LH',,,'mixing 기능으로 혼합'],
+['2.2.19','m','LH','INC','v-bottom plate','plate를 shaking incubator로 이송'],
+['2.2.20','o','INC',,,'37℃ 45분 배양 (recovery)'],
+
+['3.1.1','m','STO','LH','agar plate','고체배양용 agar plate를 액체 핸들러로 이송'],
+['3.1.2','m','INC','LH','v-bottom plate','형질 전환 완료된 plate를 액체 핸들러로 이송'],
+['3.1.3','o','LH',,,'세포 현탁액을 agar plate에 도말'],
+['3.1.4','o','LH',,,'자체 그리퍼로 agar plate 커버 씌우기'],
+['3.1.4','m','LH','INC','agar plate','agar plate를 incubator로 이송'],
+['3.1.5','o','INC',,,'agar plate overnight 배양'],
+
+['4.1.1','m','HOTEL','LH','96 well plate','colony picking용 96 well plate를 액체 핸들러로 이송'],
+['4.1.2','m','STO','CAP','액체배지 튜브','액체배지 튜브(50 ml)를 캡/디캡으로 이송'],
+['4.1.3','o','CAP',,,'액체배지 튜브 캡 개방'],
+['4.1.4','m','CAP','LH','액체배지 튜브','액체배지 튜브를 액체 핸들러로 이송'],
+['4.1.5','o','LH',,,'각 well에 액체배지 200 μl 분주'],
+['4.1.6','o','LH',,,'mixing 기능으로 혼합'],
+['4.1.4','m','LH','CAP','액체배지 튜브','액체배지 튜브를 캡/디캡으로 이송'],
+['4.1.8','o','CAP',,,'액체배지 튜브 캡 닫기'],
+['4.1.9','m','CAP','STO','액체배지 튜브','액체배지 튜브를 내부시약적재장비로 반환'],
+['4.2.0','m','LH','CPK','96 well plate','(보완) destination 96 well plate를 콜로니 피커로 이송 — 문서에 이송 스텝 없음',1],
+['4.2.1','m','INC','CPK','agar plate','agar plate를 콜로니 피커로 이송'],
+['4.2.2','o','CPK',,,'단일 colony picking'],
+['4.2.3','o','CPK',,,'96 well plate 각 well로 colony 접종'],
+['4.2.4','m','CPK','SEAL','96 well plate','picking 완료된 plate를 씰러로 이송'],
+['4.2.5','o','SEAL',,,'공기 투과성 film 부착'],
+['4.2.6','m','SEAL','INC','96 well plate','plate를 shaking incubator로 이송'],
+['4.2.7','o','INC',,,'37℃ overnight 배양'],
+
+['5.1.1','m','INC','SEAL','96 well plate','배양액 plate를 필러로 이송'],
+['5.1.2','o','SEAL',,,'필름 제거 (peeling)'],
+['5.1.3','m','SEAL','LH','96 well plate','필름 제거된 plate를 액체 핸들러로 이송'],
+['5.1.4','m','HOTEL','LH','PCR용 well plate','PCR용 well plate를 액체 핸들러로 이송'],
+['5.1.5','m','STO','CAP','PCR 시약 튜브','PCR master mix·primer mix·DW 튜브를 캡/디캡으로 이송'],
+['5.1.6','o','CAP',,,'PCR 시약 튜브 캡 개방'],
+['5.1.7','m','CAP','LH','PCR 시약 튜브','PCR 시약 튜브를 액체 핸들러로 이송'],
+['5.1.8','o','LH',,,'master mix 25·primer 0.4·배양액 0.6·DW 24 μl 순차 분주'],
+['5.1.9','o','LH',,,'mixing 기능으로 혼합'],
+['5.1.10','m','LH','CAP','PCR 시약 튜브','PCR 시약 튜브를 캡/디캡으로 이송'],
+['5.1.11','o','CAP',,,'PCR 시약 튜브 캡 닫기'],
+['5.1.12','m','CAP','STO','PCR 시약 튜브','PCR 시약 튜브를 내부시약적재장비로 반환'],
+['5.1.13','m','LH','CEN','PCR plate','PCR용 plate를 plate centrifuge로 이송'],
+['5.1.14','o','CEN',,,'spindown (버블 제거)'],
+['5.2.1','m','CEN','SEAL','PCR plate','plate를 씰러로 이송'],
+['5.2.2','o','SEAL',,,'증발 방지용 film sealing'],
+['5.2.3','m','SEAL','PCR','PCR plate','plate를 PCR 장비로 이송 (문서: LH 그리퍼 → 이 배치에서는 SCARA)'],
+['5.2.4','o','PCR',,,'98℃ 2분 초기 변성'],
+['5.2.5','o','PCR',,,'98℃ 10초·55℃ 5초·68℃ 10초/kb 사이클 30회'],
+['5.2.6','o','PCR',,,'68℃ 5분 최종 신장'],
+['5.2.7','o','PCR',,,'4℃ 보관'],
+['5.2.8','m','PCR','CEN','PCR plate','plate를 plate centrifuge로 이송'],
+['5.2.9','o','CEN',,,'spindown (증기 제거)'],
+['5.2.8','m','CEN','SEAL','PCR plate','PCR 완료된 plate를 필러로 이송'],
+['5.2.9','o','SEAL',,,'film peeling'],
+['5.2.10','m','SEAL','HOTEL','PCR plate','다음 공정 위치로 이송 (가정: Plate Hotel 대기)'],
+
+['6.1.1','m','HOTEL','LH','deep well plate','액체배양용 deep well plate를 액체 핸들러로 이송'],
+['6.1.2','m','STO','CAP','액체배지 튜브','액체배지 튜브를 캡/디캡으로 이송'],
+['6.1.3','o','CAP',,,'액체배지 튜브 캡 개방'],
+['6.1.4','m','CAP','LH','액체배지 튜브','액체배지 튜브를 액체 핸들러로 이송'],
+['6.1.5','o','LH',,,'각 well에 액체배지 500 μl 분주'],
+['6.1.6','m','LH','CAP','액체배지 튜브','액체배지 튜브를 캡/디캡으로 이송'],
+['6.1.7','o','CAP',,,'액체배지 튜브 캡 닫기'],
+['6.1.8','m','CAP','STO','액체배지 튜브','액체배지 튜브를 내부시약적재장비로 반환'],
+['6.1.9','m','INC','SEAL','96 well plate','배양액 96 well plate를 필러로 이송'],
+['6.1.10','o','SEAL',,,'필름 제거 (peeling)'],
+['6.1.11','m','SEAL','LH','96 well plate','필름 제거된 plate를 액체 핸들러로 이송'],
+['6.1.12','o','LH',,,'deep well plate 각 well에 확인된 배양액 0.5 μl 접종'],
+['6.1.13','m','LH','SEAL','deep well plate','deep well plate를 씰러로 이송'],
+['6.1.14','o','SEAL',,,'배양용 film sealing'],
+['6.1.15','m','SEAL','INC','deep well plate','deep well plate를 shaking incubator로 이송'],
+['6.1.16','o','INC',,,'37℃ overnight 배양'],
+
+['7.1.1','m','STO','CAP','plasmid prep 시약','plasmid prep용 시약을 캡/디캡으로 이송'],
+['7.1.2','o','CAP',,,'시약 튜브 캡 개방'],
+['7.1.3','m','CAP','PEX','plasmid prep 시약','시약을 플라스미드 추출 장비로 이송'],
+['7.1.3+','m','INC','PEX','deep well plate','(보완) 배양된 deep well plate를 플라스미드 추출 장비로 이송 — 문서에 이송 스텝 없음',1],
+['7.1.4','o','PEX',,,'자동화 공정으로 플라스미드 추출'],
+['7.1.5','m','PEX','LH96','추출 plate','추출 plate를 다음 공정 위치로 이송 (가정: 형질 전환용 액체 핸들러)'],
+
+['8.1.1','m','HOTEL','LH','6 well plate','센서 장착 6 well plate를 액체 핸들러로 이송'],
+['8.1.2','m','STO','CAP','발효용 배지 튜브','발효용 배지 튜브를 캡/디캡으로 이송'],
+['8.1.3','o','CAP',,,'발효용 배지 튜브 캡 개방'],
+['8.1.4','m','CAP','LH','발효용 배지 튜브','발효용 배지 튜브를 액체 핸들러로 이송'],
+['8.1.5','o','LH',,,'각 well에 발효용 배지 5 ml 분주'],
+['8.1.6','o','LH',,,'선별 균주 6종 접종'],
+['8.1.7','o','LH',,,'mixing 기능으로 혼합'],
+['8.1.8','m','LH','CAP','발효용 배지 튜브','발효용 배지 튜브를 캡/디캡으로 이송'],
+['8.1.9','o','CAP',,,'발효용 배지 튜브 캡 밀폐'],
+['8.1.10','m','CAP','STO','발효용 배지 튜브','발효용 배지 튜브를 내부시약적재장비로 반환'],
+['8.1.11','m','LH','FER','6 well plate','6 well plate를 병렬 배양 장비로 이송'],
+['8.1.12','o','FER',,,'채널별 발효 진행']
+];
+const ALL = RAW.map(r=>{
+  const uo = r[0].split('.').slice(0,2).join('.');
+  const lh = x => x==='LH' ? LHMAP[uo] : x;
+  return {id:r[0], wf:+r[0][0], uo, type:r[1], a:lh(r[2]), b:lh(r[3]), item:r[4]||'', text:r[5], inf:!!r[6]};
+});
+
+/* ===================== 상태 ===================== */
+let L = loadLayout();
+let wfOn = new Set([1,2,3,4,5,6,7,8]);
+let withInf = true;
+let steps = [];      // 현재 선택된 프로토콜
+let info = [];       // 스텝별 사전 계산(동선)
+let cur = -1;        // 현재 스텝 인덱스 (-1 = 시작 전)
+let playing = false, animId = 0, editing = false, sel = null, tab = 'bar';
+
+function loadLayout(){
+  try{ const s = JSON.parse(localStorage.getItem('kbdx-layout-v1')); if(s && s.top && s.bot) return s; }catch(e){}
+  return JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+}
+function saveLayout(){ try{ localStorage.setItem('kbdx-layout-v1', JSON.stringify(L)); }catch(e){} }
+
+/* ===================== 배치/동선 계산 ===================== */
+function place(id){
+  for(const row of ['top','bot']){
+    const i = L[row].indexOf(id);
+    if(i>=0){ const len = UNITS[id].span; return {row, start:i, len, x:(i+len/2)*PITCH}; }
+  }
+  return null;
+}
+function xOf(id){ const p = place(id); return p ? p.x : null; }
+function build(){
+  steps = ALL.filter(s => wfOn.has(s.wf) && (withInf || !s.inf));
+  const home = xOf(HOME) ?? L.cols*PITCH/2;
+  let x = home; info = [];
+  for(const s of steps){
+    const o = {x0:x, segs:[], empty:0, load:0};
+    if(s.type==='m'){
+      const xa = xOf(s.a) ?? x, xb = xOf(s.b) ?? xa;
+      if(xa!==x){ o.segs.push([x,xa,0]); o.empty = Math.abs(xa-x); }
+      if(xb!==xa){ o.segs.push([xa,xb,1]); o.load = Math.abs(xb-xa); }
+      x = xb;
+    }
+    o.x1 = x; info.push(o);
+  }
+  const used = new Set(); steps.forEach(s=>{used.add(s.a); if(s.b) used.add(s.b);});
+  const missing = [...used].filter(u=>!place(u));
+  const w = document.getElementById('warn');
+  w.style.display = missing.length ? 'block' : 'none';
+  w.textContent = missing.length ? '레일에 배치되지 않은 사용 장비: ' + missing.map(u=>UNITS[u].short).join(', ') + ' — 배치 편집에서 칸에 놓아 주세요 (현재 동선 계산에서 제외됨).' : '';
+  if(cur >= steps.length) cur = steps.length-1;
+}
+// 0..upto 스텝까지의 누적 통계
+function stats(upto){
+  const u = {}; Object.keys(UNITS).forEach(k=>u[k]={out:0,inn:0,op:0,n:0,byUo:{}});
+  const bins = new Array(L.cols*2).fill(0); const trans = {};
+  let empty=0, load=0, moves=0;
+  for(let i=0;i<=upto;i++){
+    const s = steps[i], o = info[i];
+    const touch = new Set([s.a]); if(s.b) touch.add(s.b);
+    touch.forEach(k=>{ u[k].n++; u[k].byUo[s.uo]=(u[k].byUo[s.uo]||0)+1; });
+    if(s.type==='m'){ u[s.a].out++; u[s.b].inn++; moves++;
+      const key = s.a+'>'+s.b; trans[key] = trans[key] || {a:s.a,b:s.b,n:0,d:o.load}; trans[key].n++; }
+    else u[s.a].op++;
+    empty += o.empty; load += o.load;
+    for(const [p,q] of o.segs){ const lo=Math.min(p,q)/500, hi=Math.max(p,q)/500; for(let b=Math.floor(lo); b<Math.ceil(hi); b++) bins[b]++; }
+  }
+  return {u,bins,trans,empty,load,moves};
+}
+
+/* ===================== 배치도 렌더 ===================== */
+const CW=132, MX=16, UH=92, TY=12, RY=TY+UH+18, RH=64, BY=RY+RH+18, SVGH=BY+UH+12, INK='#1d2430', ACC='#e8710a';
+const px = mm => MX + mm*CW/PITCH;
+function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function spPill(k){ const G=GROUP[UNITS[k].g]; return `<span class="sp" style="background:${G.fill};border-color:${G.stroke}">${UNITS[k].g}세부</span>`; }
+function renderLayout(){
+  const svg = document.getElementById('layout');
+  const W = MX*2 + L.cols*CW;
+  svg.setAttribute('viewBox',`0 0 ${W} ${SVGH}`);
+  svg.classList.toggle('edit', editing);
+  const S = stats(cur), T = stats(steps.length-1), maxBin = Math.max(1,...T.bins), s = steps[cur];
+  let h = `<rect x="${MX}" y="${RY}" width="${L.cols*CW}" height="${RH}" rx="10" fill="#f3f4f6" stroke="#35557f" stroke-width="2"/>`, over = '';
+  S.bins.forEach((c,b)=>{ if(c) h += `<rect x="${px(b*500)+1}" y="${RY+2}" width="${CW/2-2}" height="${RH-4}" fill="${ACC}" opacity="${0.06+0.34*c/maxBin}"><title>이 구간을 ${c}번 지나감</title></rect>`; });
+  h += `<text x="${MX+10}" y="${RY+15}" font-size="10.5" fill="#6b7685">로봇(SCARA) 레일</text>`;
+  for(const row of ['top','bot']){
+    const y = row==='top' ? TY : BY;
+    for(let i=0;i<L.cols;i++){
+      const id = L[row][i];
+      if(id && i>0 && L[row][i-1]===id) continue;
+      const len = id ? UNITS[id].span : 1, x = MX+i*CW+5, w = len*CW-10;
+      if(!id){
+        h += `<g class="unit" data-row="${row}" data-i="${i}"><rect x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="#fff" stroke="#c5ccd6" stroke-dasharray="5 4"/><text x="${x+w/2}" y="${y+UH/2+4}" text-anchor="middle" font-size="11" fill="#aab2bd">빈 칸</text></g>`;
+        continue;
+      }
+      const U = UNITS[id], G = GROUP[U.g], n = S.u[id].n, tot = T.u[id].n;
+      const isA = s && s.a===id, isB = s && s.b===id;
+      let stroke=G.stroke, sw=1.8, cls='', lab='', lc='';
+      if(s && s.type==='o' && isA){ stroke=ACC; sw=4.5; cls='pulse'; lab='⚙ 작동 중'; lc=ACC; }
+      else if(s && s.type==='m' && isA && isB){ stroke=ACC; sw=4.5; lab='정위치'; lc=ACC; }
+      else if(s && s.type==='m' && isB){ stroke=ACC; sw=4.5; lab='② 여기에 놓음'; lc=ACC; }
+      else if(s && s.type==='m' && isA){ stroke=INK; sw=4.5; lab='① 여기서 꺼냄'; lc=INK; }
+      const selected = sel && sel.id===id;
+      h += `<g class="unit" data-row="${row}" data-i="${i}" opacity="${tot||editing?1:0.45}">`+
+           `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="${G.fill}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${selected?'stroke-dasharray="7 4"':''}/>`;
+      const lines = U.name, ly = y+UH/2 - (lines.length-1)*7 + 10;
+      lines.forEach((t,k)=>{ h += `<text x="${x+w/2}" y="${ly+k*14}" text-anchor="middle" font-size="${k?10.5:12.5}" ${k?'fill="#444"':'font-weight="700"'}>${esc(t)}</text>`; });
+      // 담당 세부 표시
+      h += `<rect x="${x+7}" y="${y+7}" width="40" height="18" rx="5" fill="#fff" stroke="${G.stroke}" stroke-width="1.2"/><text x="${x+27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">${U.g}세부</text>`;
+      // 누적 사용 횟수
+      h += `<rect x="${x+w-47}" y="${y+7}" width="40" height="18" rx="9" fill="${n?INK:'#fff'}" stroke="${INK}" stroke-width="1"/><text x="${x+w-27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="${n?'#fff':INK}">${n}회</text>`;
+      h += `<title>${esc(U.short)} (${U.g}세부) — 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
+      if(lab){ const bw=100, bx=x+w/2-bw/2, by = row==='top' ? y+UH-8 : y-12;
+        over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${x+w/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`; }
+    }
+  }
+  // 현재 스텝의 로봇 이동 경로 (점선 = 빈손, 실선 = 물건을 들고)
+  if(s && s.type==='m' && cur>=0){
+    const yy = RY+RH/2;
+    for(const [p,q,ld] of info[cur].segs){
+      const y2 = ld ? yy-10 : yy+10, dir = q>p?1:-1;
+      h += `<line x1="${px(p)}" y1="${y2}" x2="${px(q)-dir*7}" y2="${y2}" stroke="${ld?ACC:'#8a94a3'}" stroke-width="${ld?4:2.5}" ${ld?'':'stroke-dasharray="6 4"'} stroke-linecap="round"/>`+
+           `<path d="M${px(q)} ${y2}l${-dir*9} -5v10z" fill="${ld?ACC:'#8a94a3'}"/>`;
+    }
+  }
+  svg.innerHTML = h + `<g id="scara"></g>` + over;
+  const x = cur>=0 ? info[cur].x1 : (xOf(HOME) ?? L.cols*PITCH/2);
+  drawScara(x, s && s.type==='m' ? s.b : null, false);
+}
+function drawScara(xmm, target, loaded){
+  const g = document.getElementById('scara'); if(!g) return;
+  const x = px(xmm), y = RY+RH/2; let arm='';
+  const p = target && place(target);
+  if(p){ const ty = p.row==='top' ? RY-4 : RY+RH+4; arm = `<line x1="${x}" y1="${y}" x2="${x}" y2="${ty}" stroke="#1d2430" stroke-width="6" stroke-linecap="round"/><circle cx="${x}" cy="${ty}" r="5" fill="#ffd54f" stroke="#1d2430"/>`; }
+  g.innerHTML = `<rect x="${x-26}" y="${y-13}" width="52" height="26" rx="5" fill="#59636f"/>${arm}`+
+    `<circle cx="${x}" cy="${y}" r="15" fill="#1d2430" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+3.5}" text-anchor="middle" font-size="8.5" fill="#fff" font-weight="700">로봇</text>`+
+    (loaded ? `<rect x="${x+17}" y="${y-22}" width="20" height="13" rx="2" fill="#ffd54f" stroke="#1d2430"/>` : '')+
+    `<text x="${x}" y="${y+29}" text-anchor="middle" font-size="10" font-weight="700" fill="#1d2430" stroke="#f3f4f6" stroke-width="3" paint-order="stroke">${Math.round(xmm)} mm</text>`;
+}
+
+/* ===================== 스텝 패널/리스트 ===================== */
+function renderStages(){
+  const segs=[]; steps.forEach((s,i)=>{ const l=segs[segs.length-1]; if(l && l.wf===s.wf) l.n++; else segs.push({wf:s.wf,start:i,n:1}); });
+  document.getElementById('stages').innerHTML = segs.map(g=>{
+    const done = Math.max(0, Math.min(g.n, cur+1-g.start)), on = cur>=g.start && cur<g.start+g.n;
+    return `<div class="sg ${on?'on':''} ${done===g.n?'fin':''}" style="flex:${g.n}" data-start="${g.start}" data-n="${g.n}" title="${g.wf}. ${WF[g.wf]} — ${done}/${g.n} 스텝"><i style="width:${done/g.n*100}%"></i><span>${g.wf}. ${WF[g.wf]}</span></div>`;
+  }).join('');
+}
+function renderNow(){
+  const el = document.getElementById('nowText'), s = steps[cur];
+  if(!s){ el.innerHTML = `<div class="big">시작 전입니다</div><div class="meta">▶ 재생을 누르면 총 ${steps.length}개 스텝이 순서대로 진행됩니다. 로봇은 ${UNITS[HOME].short} 앞에서 대기 중입니다.</div>`; }
+  else{
+    const o = info[cur];
+    const head = `<div class="meta"><b>스텝 ${s.id}</b> · ${s.wf}. ${WF[s.wf]} › ${UO[s.uo]}${s.inf?' <span class="tag inf">문서에 없어 보완한 스텝</span>':''}</div>`;
+    if(s.type==='m' && s.a===s.b)
+      el.innerHTML = head + `<div class="big">🤖 로봇이 <u>${esc(s.item)}</u>을(를) <span class="pB">${UNITS[s.a].short}</span> 안에서 정위치에 놓습니다</div><div class="meta">${esc(s.text)}</div>`;
+    else if(s.type==='m')
+      el.innerHTML = head + `<div class="big">🤖 로봇이 옮깁니다: <span class="pA">① ${UNITS[s.a].short}</span> → <span class="pB">② ${UNITS[s.b].short}</span></div>`+
+        `<div class="meta">옮기는 물건: <b>${esc(s.item)}</b> · ${esc(s.text)}</div>`+
+        `<div class="meta">레일 이동: ${o.empty?`빈손으로 ${(o.empty/1000).toFixed(1)} m 가서 꺼낸 뒤, `:'제자리에서 꺼내 '}들고 ${(o.load/1000).toFixed(1)} m 이동 (레일 ${Math.round(o.x0)} → ${Math.round(o.x1)} mm 지점)</div>`;
+    else
+      el.innerHTML = head + `<div class="big">⚙ <span class="pB">${UNITS[s.a].short}</span> 장비가 작동합니다</div><div class="meta">${esc(s.text)} · 로봇은 레일 ${Math.round(o.x1)} mm 지점에서 대기</div>`;
+  }
+  const S = stats(cur);
+  document.getElementById('kDist').textContent = ((S.empty+S.load)/1000).toFixed(1);
+  document.getElementById('kLoad').textContent = (S.load/1000).toFixed(1);
+  document.getElementById('kEmpty').textContent = (S.empty/1000).toFixed(1);
+  document.getElementById('kMoves').textContent = S.moves;
+  document.getElementById('pos').textContent = `스텝 ${cur+1} / ${steps.length}`;
+  renderStages();
+}
+function renderSteps(){
+  let h = '<h2>전체 스텝 목록 <span class="h2s">— 클릭하면 그 스텝으로 이동 (⇄ 로봇 이송, ⚙ 장비 작동)</span></h2>', wf=0, uo='';
+  steps.forEach((s,i)=>{
+    if(s.wf!==wf){ wf=s.wf; h += `<div class="wfh">${wf}. ${WF[wf]}</div>`; }
+    if(s.uo!==uo){ uo=s.uo; h += `<div class="uoh">${uo} ${UO[uo]}</div>`; }
+    h += `<div class="st" data-i="${i}"><span class="sid">${s.id}</span><span>${s.type==='m'?'⇄':'⚙'}</span><span>${s.type==='m'?`<b>${UNITS[s.a].short} → ${UNITS[s.b].short}</b><br>`:`<b>${UNITS[s.a].short}</b> · `}${esc(s.text)}</span></div>`;
+  });
+  document.getElementById('steps').innerHTML = h;
+  markSteps(false);
+}
+function markSteps(scroll){
+  document.querySelectorAll('#steps .st').forEach(e=>{ const i=+e.dataset.i; e.classList.toggle('done', i<cur); e.classList.toggle('cur', i===cur); if(scroll && i===cur) e.scrollIntoView({block:'nearest'}); });
+}
+
+/* ===================== 통계 탭 ===================== */
+function orderedUnits(){
+  const placed = [...new Set([...L.top, ...L.bot].filter(Boolean))];
+  return [...placed, ...Object.keys(UNITS).filter(k=>!placed.includes(k))];
+}
+function renderTab(){
+  const el = document.getElementById('tab'), S = stats(cur), T = stats(steps.length-1), ids = orderedUnits();
+  let h = '';
+  if(tab==='bar'){
+    const order = ids.filter(k=>T.u[k].n).sort((a,b)=>T.u[b].n-T.u[a].n).concat(ids.filter(k=>!T.u[k].n));
+    const max = Math.max(1,...ids.map(k=>T.u[k].n));
+    h += `<div class="hint" style="margin:0 0 8px">장비가 한 스텝에 관여할 때마다 1회로 셉니다. <b>진한 막대 = 지금까지</b>, 점선 = 이 경로를 끝까지 진행했을 때. 많이 쓰이는 순서로 정렬했습니다.</div>`;
+    for(const k of order){
+      const a=S.u[k], t=T.u[k];
+      h += `<div class="barrow" style="opacity:${t.n?1:.45}"><div>${spPill(k)} ${UNITS[k].short}</div><div class="bar"><i style="left:0;width:${a.n/max*100}%;background:#1d2430"></i><i class="tot" style="width:${t.n/max*100}%"></i></div><div><b>${a.n}</b> <span style="color:#9aa3af">/ ${t.n}회</span></div><div class="brk">${t.n?`꺼냄 ${a.out} · 놓음 ${a.inn} · 작동 ${a.op}`:'이 경로에서 사용 안 함'}</div></div>`;
+    }
+  } else if(tab==='mat'){
+    const uos = [...new Set(steps.map(s=>s.uo))], wfs = [...new Set(uos.map(u=>u[0]))], curUo = steps[cur] && steps[cur].uo;
+    const max = Math.max(1,...ids.flatMap(k=>uos.map(u=>T.u[k].byUo[u]||0)));
+    h += `<div class="hint" style="margin:0 0 6px">각 칸 = 그 단계에서 장비를 쓴 횟수 (<b>지금까지</b> <small>/ 단계 전체</small>). 색이 진할수록 많이 씀. 주황 테두리 = 지금 진행 중인 단계. 열 번호에 마우스를 올리면 단계 이름이 보입니다.</div><div style="overflow:auto"><table><tr><th class="l" rowspan="2">장비</th>`+
+      wfs.map(w=>`<th colspan="${uos.filter(u=>u[0]===w).length}">${w}. ${WF[w]}</th>`).join('')+`<th rowspan="2">합계</th></tr><tr>`+
+      uos.map(u=>`<th style="${u===curUo?'outline:2px solid #e8710a;outline-offset:-2px':''}" title="${UO[u]}">${u}</th>`).join('')+`</tr>`;
+    for(const k of ids){ if(!T.u[k].n) continue;
+      h += `<tr><td class="l">${spPill(k)} ${UNITS[k].short}</td>`+uos.map(u=>{ const c=S.u[k].byUo[u]||0, t=T.u[k].byUo[u]||0; return `<td style="background:rgba(232,113,10,${c?0.1+0.7*c/max:0})">${t?`${c||'<small>0</small>'}${c<t?`<small>/${t}</small>`:''}`:''}</td>`; }).join('')+`<td><b>${S.u[k].n}</b><small>/${T.u[k].n}</small></td></tr>`; }
+    h += `<tr><th class="l">진행한 스텝 수</th>`+uos.map(u=>`<th>${steps.filter((s,i)=>s.uo===u&&i<=cur).length}<small style="font-weight:400;color:#9aa3af">/${steps.filter(s=>s.uo===u).length}</small></th>`).join('')+`<th>${cur+1}/${steps.length}</th></tr></table></div>`;
+  } else if(tab==='line'){
+    const used = ids.filter(k=>T.u[k].n), N = steps.length, W=900, H=300, ml=34, mr=200, mt=10, mb=26;
+    const cum = {}; used.forEach(k=>cum[k]=[0]);
+    steps.forEach(s=>{ used.forEach(k=>{ const a=cum[k]; a.push(a[a.length-1] + ((s.a===k||s.b===k)?1:0)); }); });
+    const max = Math.max(1,...used.map(k=>cum[k][N])), X=i=>ml+(W-ml-mr)*i/Math.max(1,N), Y=v=>H-mb-(H-mt-mb)*v/max;
+    h += `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">`;
+    for(let v=0; v<=max; v+=Math.max(1,Math.ceil(max/6))) h += `<line x1="${ml}" x2="${W-mr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#eceff3"/><text x="${ml-6}" y="${Y(v)+3}" font-size="10" text-anchor="end" fill="#6b7685">${v}</text>`;
+    let pu=''; steps.forEach((s,i)=>{ if(s.uo!==pu){ pu=s.uo; h += `<line x1="${X(i)}" x2="${X(i)}" y1="${mt}" y2="${H-mb}" stroke="#dfe3e8" stroke-dasharray="2 3"/><text x="${X(i)+2}" y="${H-mb+12}" font-size="9" fill="#6b7685">${s.uo}</text>`; } });
+    // 끝 라벨 겹침 방지
+    const ends = used.map(k=>({k,y:Y(cum[k][N])})).sort((a,b)=>a.y-b.y); for(let i=1;i<ends.length;i++) if(ends[i].y-ends[i-1].y<11) ends[i].y=ends[i-1].y+11;
+    for(const k of used){
+      const pts = cum[k].map((v,i)=>`${X(i)},${Y(v)}`);
+      h += `<polyline points="${pts.join(' ')}" fill="none" stroke="${UNITS[k].c}" stroke-width="1.2" opacity=".3"/>`+
+           `<polyline points="${pts.slice(0,cur+2).join(' ')}" fill="none" stroke="${UNITS[k].c}" stroke-width="2.2"/>`;
+      const e = ends.find(o=>o.k===k);
+      h += `<line x1="${X(N)}" y1="${Y(cum[k][N])}" x2="${W-mr+8}" y2="${e.y}" stroke="${UNITS[k].c}" opacity=".5"/><text x="${W-mr+11}" y="${e.y+3}" font-size="10" fill="${UNITS[k].c}" font-weight="600">${UNITS[k].short} ${cum[k][cur+1]}/${cum[k][N]}</text>`;
+    }
+    h += `<line x1="${X(cur+1)}" x2="${X(cur+1)}" y1="${mt}" y2="${H-mb}" stroke="#1d2430" stroke-width="1.5"/></svg><div class="hint">가로축 = 프로토콜 스텝 순서(유닛오퍼레이션 경계 표시), 세로축 = 누적 사용 횟수. 굵은 선 = 현재 스텝까지, 옅은 선 = 전체.</div>`;
+  } else {
+    const rows = Object.values(S.trans).sort((a,b)=>b.n-a.n || b.d-a.d);
+    const maxB = Math.max(1,...S.bins);
+    h += `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start"><div><h2>어디서 어디로 몇 번 옮겼나 (지금까지)</h2><table><tr><th class="l">출발</th><th class="l">도착</th><th>횟수</th><th>1회 거리(mm)</th><th>거리 합(m)</th></tr>`+
+      (rows.length ? rows.map(r=>`<tr><td class="l">${UNITS[r.a].short}</td><td class="l">${UNITS[r.b].short}</td><td><b>${r.n}</b></td><td>${r.d}</td><td>${(r.n*r.d/1000).toFixed(1)}</td></tr>`).join('') : '<tr><td colspan="5">아직 이송 없음</td></tr>')+`</table></div>`+
+      `<div><h2>레일 어느 구간을 많이 지나갔나 (500 mm 단위)</h2><table><tr><th>구간(mm)</th><th>통과</th><th class="l" style="min-width:160px"></th></tr>`+
+      S.bins.map((c,b)=>`<tr><td>${b*500}–${(b+1)*500}</td><td>${c}</td><td class="l"><div style="height:10px;width:${c/maxB*150}px;background:#e8710a;border-radius:2px"></div></td></tr>`).join('')+`</table>`+
+      `<div class="hint">지금까지 로봇 이동 ${((S.empty+S.load)/1000).toFixed(1)} m = 물건 들고 ${(S.load/1000).toFixed(1)} m + 빈손 ${(S.empty/1000).toFixed(1)} m<br>이 경로 전체로는 ${((T.empty+T.load)/1000).toFixed(1)} m (들고 ${(T.load/1000).toFixed(1)} / 빈손 ${(T.empty/1000).toFixed(1)}), 옮긴 횟수 ${T.moves}회<br>거리는 레일 방향(큐비컬 1칸 = ${PITCH} mm)만 계산합니다.</div></div></div>`;
+  }
+  el.innerHTML = h;
+}
+
+/* ===================== 진행 제어 ===================== */
+function renderAll(scroll=true){ renderLayout(); renderNow(); markSteps(scroll); renderTab(); }
+function go(i, animate){
+  cancelAnimationFrame(animId);
+  i = Math.max(-1, Math.min(steps.length-1, i));
+  const fwd = animate && i===cur+1 && steps[i] && steps[i].type==='m' && info[i].segs.length;
+  cur = i; renderAll();
+  if(fwd) return animateStep(i);
+  return Promise.resolve();
+}
+function speed(){ return +document.getElementById('speed').value; }
+function animateStep(i){
+  return new Promise(res=>{
+    const o = info[i], s = steps[i], total = o.empty+o.load, dur = (350 + total*0.35)/speed(), t0 = performance.now();
+    const tick = now => {
+      const d = Math.min(1,(now-t0)/dur)*total; let acc=0, x=o.x1, ld=true;
+      for(const [p,q,l] of o.segs){ const len=Math.abs(q-p); if(d<=acc+len){ x = p+(q-p)*((d-acc)/len); ld=!!l; break; } acc+=len; }
+      drawScara(x, d>=total ? s.b : (ld ? null : null), ld && d<total);
+      if(d<total && cur===i) animId = requestAnimationFrame(tick); else { if(cur===i) drawScara(o.x1, s.b, false); res(); }
+    };
+    animId = requestAnimationFrame(tick);
+  });
+}
+async function playLoop(){
+  while(playing && cur < steps.length-1){
+    await go(cur+1, true);
+    await new Promise(r=>setTimeout(r, (steps[cur].type==='o'?450:250)/speed()));
+  }
+  setPlaying(false);
+}
+function setPlaying(p){ playing = p; const b=document.getElementById('play'); b.textContent = p ? '⏸ 일시정지' : '▶ 재생'; b.classList.toggle('on',p); }
+
+/* ===================== 배치 편집 ===================== */
+function blockAt(row,i){
+  const id = L[row][i]; if(!id) return {row,start:i,len:1,id:null};
+  let s=i; while(s>0 && L[row][s-1]===id) s--; return {row,start:s,len:UNITS[id].span,id};
+}
+function extend(b,len){
+  if(b.len>=len) return b;
+  for(const st of [b.start, b.start-1]){
+    if(st<0 || st+len>L.cols) continue; let ok=true;
+    for(let k=st;k<st+len;k++){ const o=blockAt(b.row,k); if(o.start<st || o.start+o.len>st+len) ok=false; }
+    if(ok) return {row:b.row,start:st,len};
+  }
+  return null;
+}
+function swapBlocks(A,B){
+  const len = Math.max(A.len,B.len); A = extend(A,len); B = extend(B,len); if(!A||!B) return false;
+  if(A.row===B.row && Math.abs(A.start-B.start)<len){
+    if(A.start===B.start) return false;
+    const lo = Math.min(A.start,B.start), arr = L[A.row], c = arr.slice(lo,lo+3);
+    const nw = (c[0] && c[0]===c[1]) ? [c[2],c[0],c[1]] : [c[1],c[2],c[0]];
+    arr.splice(lo,3,...nw); return true;
+  }
+  for(let k=0;k<len;k++){ const t=L[A.row][A.start+k]; L[A.row][A.start+k]=L[B.row][B.start+k]; L[B.row][B.start+k]=t; }
+  return true;
+}
+function toPark(b){ if(!b.id) return; for(let k=0;k<b.len;k++) L[b.row][b.start+k]=null; if(!L.park.includes(b.id)) L.park.push(b.id); }
+function clickCell(row,i){
+  const b = blockAt(row,i);
+  if(!sel){ if(b.id) sel = {id:b.id, from:'slot'}; return refreshEdit(); }
+  if(sel.from==='park'){
+    const t = extend({row,start:i,len:1}, UNITS[sel.id].span);
+    if(t){ const seen=new Set(); for(let k=0;k<t.len;k++){ const o=blockAt(row,t.start+k); if(o.id && !seen.has(o.id)){ seen.add(o.id); toPark(o); } }
+      for(let k=0;k<t.len;k++) L[row][t.start+k]=sel.id; L.park = L.park.filter(x=>x!==sel.id); }
+  } else {
+    const p = place(sel.id); if(p && !(b.id===sel.id)) swapBlocks({row:p.row,start:p.start,len:p.len,id:sel.id}, b);
+  }
+  sel = null; afterLayoutChange();
+}
+function afterLayoutChange(){ saveLayout(); build(); refreshEdit(); renderSteps(); renderAll(false); }
+function refreshEdit(){
+  document.getElementById('colN').textContent = L.cols;
+  const pk = document.getElementById('park');
+  pk.style.display = editing ? 'block' : 'none';
+  pk.innerHTML = '<span style="color:#6b7685;font-size:12px">미배치 보관함: </span>' + (L.park.length ? L.park.map(id=>`<span class="pk ${sel&&sel.id===id?'sel':''}" data-id="${id}" style="background:${GROUP[UNITS[id].g].fill}">${UNITS[id].short}${UNITS[id].span>1?' (2모듈)':''}</span>`).join('') : '<span style="color:#aab2bd">비어 있음</span>');
+  document.getElementById('editHint').innerHTML = sel ? `<b>「${UNITS[sel.id].short}」 선택됨</b> → 이제 옮길 칸을 클릭하세요. (레일에서 빼려면 아래 보관함을 클릭)` : '<b>① 옮길 장비를 클릭</b>하고 <b>② 놓을 칸을 클릭</b>하면 두 자리가 서로 바뀝니다. 2모듈 장비는 두 칸이 함께 움직입니다. 안 쓰는 장비는 아래 보관함에 둘 수 있습니다.';
+  renderLayout();
+}
+
+/* ===================== 이벤트 ===================== */
+const $ = id => document.getElementById(id);
+$('layout').addEventListener('click', e=>{ if(!editing) return; const g=e.target.closest('.unit'); if(g) clickCell(g.dataset.row, +g.dataset.i); });
+$('park').addEventListener('click', e=>{
+  const p = e.target.closest('.pk');
+  if(p){ sel = (sel && sel.id===p.dataset.id) ? null : {id:p.dataset.id, from:'park'}; return refreshEdit(); }
+  if(sel && sel.from==='slot'){ const pl=place(sel.id); if(pl) toPark({...pl,id:sel.id}); sel=null; afterLayoutChange(); }
+});
+$('editBtn').onclick = ()=>{ editing=!editing; sel=null; setPlaying(false); $('editBtn').classList.toggle('on',editing); $('editBtn').textContent = editing?'✔ 편집 완료':'배치 편집'; $('editTools').style.display = editing?'inline':'none'; $('editHint').style.display = editing?'block':'none'; refreshEdit(); };
+$('colPlus').onclick = ()=>{ if(L.cols>=10) return; L.cols++; L.top.push(null); L.bot.push(null); afterLayoutChange(); };
+$('colMinus').onclick = ()=>{ if(L.cols<=4) return; for(const r of ['top','bot']){ const b=blockAt(r,L.cols-1); toPark(b); L[r].pop(); } L.cols--; afterLayoutChange(); };
+$('resetLayout').onclick = ()=>{ L = JSON.parse(JSON.stringify(DEFAULT_LAYOUT)); sel=null; afterLayoutChange(); };
+$('first').onclick = ()=>{ setPlaying(false); go(-1); };
+$('last').onclick  = ()=>{ setPlaying(false); go(steps.length-1); };
+$('prev').onclick  = ()=>{ setPlaying(false); go(cur-1); };
+$('next').onclick  = ()=>{ setPlaying(false); go(cur+1, true); };
+$('play').onclick  = ()=>{ if(playing) return setPlaying(false); if(cur>=steps.length-1) go(-1); setPlaying(true); playLoop(); };
+$('stages').addEventListener('click', e=>{ const g=e.target.closest('.sg'); if(!g) return; const r=g.getBoundingClientRect(), n=+g.dataset.n; setPlaying(false); go(+g.dataset.start + Math.min(n-1, Math.floor((e.clientX-r.left)/r.width*n))); });
+$('steps').addEventListener('click', e=>{ const r=e.target.closest('.st'); if(r){ setPlaying(false); go(+r.dataset.i); } });
+$('tabs').addEventListener('click', e=>{ const b=e.target.closest('button'); if(!b) return; tab=b.dataset.t; document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('sel',x===b)); renderTab(); });
+$('inferred').onchange = e=>{ withInf = e.target.checked; resetProtocol(); };
+$('preset').onchange = e=>{ wfOn = new Set(e.target.value.split(',').map(Number)); resetProtocol(); };
+document.addEventListener('keydown', e=>{ if(e.target.tagName==='SELECT'||e.target.tagName==='INPUT') return; if(e.key==='ArrowRight') $('next').click(); else if(e.key==='ArrowLeft') $('prev').click(); else if(e.key===' '){ e.preventDefault(); $('play').click(); } });
+function renderChips(){
+  $('wfChips').innerHTML = Object.keys(WF).map(k=>`<span class="chip ${wfOn.has(+k)?'on':''}" data-k="${k}" title="${WF[k]}">${k}. ${WF[k]}</span>`).join('');
+}
+$('wfChips').addEventListener('click', e=>{ const c=e.target.closest('.chip'); if(!c) return; const k=+c.dataset.k; wfOn.has(k) ? wfOn.delete(k) : wfOn.add(k); resetProtocol(); });
+function resetProtocol(){ setPlaying(false); cancelAnimationFrame(animId); cur=-1; renderChips(); build(); renderSteps(); renderAll(false); }
+
+resetProtocol(); refreshEdit();
+</script>
+</body>
+</html>
