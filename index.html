@@ -69,6 +69,25 @@
   @keyframes pulse{0%,100%{stroke-opacity:1}50%{stroke-opacity:.25}}
   .pulse{animation:pulse 1s infinite}
   @media(max-width:1100px){main{grid-template-columns:1fr}#steps{position:static;max-height:420px}}
+  main{grid-template-columns:minmax(0,1fr)}
+  #steps{position:static;max-height:460px;margin-top:8px}
+  #stepsBox>summary,#legendMore>summary{cursor:pointer;color:var(--mute);font-size:12.5px;padding:4px 0}
+  .readysum{background:#f3f5f8;border:1px solid var(--line);border-radius:8px;padding:7px 11px;margin-bottom:10px;font-size:13px}
+  .readysum b{font-weight:700}
+  .readysum .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:0}
+  #caseCards{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:8px;margin-bottom:12px}
+  .cc{border:1.5px solid var(--line);border-radius:10px;padding:9px 11px;cursor:pointer;background:#fff;text-align:left}
+  .cc:hover{border-color:#9aa3af;background:#fafbfc}
+  .cc.on{border-color:var(--accent);border-width:2.5px;background:#fff8ef}
+  .cc .nm{font-weight:700;font-size:13px;margin-bottom:5px;line-height:1.35;color:var(--ink)}
+  .cc .big2{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums}
+  .cc .rel{font-size:12px;color:var(--mute);margin-left:5px;font-weight:600}
+  .cc .sub2{color:var(--mute);font-size:12px;margin-top:3px;line-height:1.5}
+  .cc.best .big2{color:#0b8043}
+  .kpi.big b{font-size:24px}
+  .kpi.big{background:#fff8ef;border:1px solid #f6d7b3}
+  .kpi.sm b{font-size:15px}
+  .kpi.sm{background:#f3f5f8;min-width:104px;padding:5px 11px}
 
   /* ---- v2: 가독성 개선 ---- */
   body{font-size:14px}
@@ -127,9 +146,6 @@
         <option value="1,2,3,4,5,6,7">PCR 확인 + 추출 (1~7)</option>
       </select>
     </label>
-    <label><b>배치 case</b>
-      <select id="caseSel"></select>
-    </label>
     <span class="optl">포함할 단계 (클릭해서 켜고 끄기)</span>
     <div class="chips" id="wfChips"></div>
     <label title="문서에 적혀 있지 않지만 동선상 꼭 필요한 이송 2건(4.2 destination plate, 7.1 deep well plate)을 포함합니다"><input type="checkbox" id="inferred" checked> 문서에 빠진 이송 스텝 보완</label>
@@ -140,19 +156,17 @@
   <div>
     <div class="panel">
       <div class="warn" id="warn"></div>
-      <h2>① 진행 상황 <span class="h2s">— 막대를 클릭하면 그 지점으로 이동합니다</span></h2>
-      <div id="stages"></div>
-      <div class="controls">
-        <button id="first">⏮ 처음</button>
-        <button id="prev">◀ 이전 스텝</button>
-        <button id="play" class="primary">▶ 재생</button>
-        <button id="next">다음 스텝 ▶</button>
-        <button id="last">끝 ⏭</button>
-        <label>재생 속도 <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
-        <span id="pos"></span>
-        <span class="keys">키보드: ← → 한 스텝, Space 재생</span>
+      <div class="readysum" id="readySum"></div>
+      <h2>① 배치 고르기 <span class="h2s">— 카드를 클릭하면 그 배치로 다시 계산합니다. 숫자가 작을수록 로봇이 덜 움직입니다</span></h2>
+      <div id="caseCards"></div>
+      <div class="kpis">
+        <div class="kpi big"><b id="kWork">0</b><span>이 배치에서 로봇이 일하는 시간 <small id="kWorkRel"></small></span></div>
+        <div class="kpi big"><b id="kDist">0</b><span>로봇 총 이동 거리 (m)</span></div>
+        <div class="kpi sm"><b id="kLoad">0</b><span>들고 이동 (m)</span></div>
+        <div class="kpi sm"><b id="kEmpty">0</b><span>집으러 간 거리 (m)</span></div>
+        <div class="kpi sm"><b id="kMoves">0</b><span>이송 횟수</span></div>
+        <div class="kpi sm"><b id="kTime">0</b><span>총 소요 시간 <small>(배양 포함)</small></span></div>
       </div>
-      <div id="now"><div id="nowText"></div></div>
 
       <div class="maphead">
         <h2 style="margin:0">② 장비 배치도 <span class="h2s">— 위에서 본 모습, 가운데가 로봇 레일</span></h2>
@@ -169,45 +183,55 @@
       <div id="layoutWrap"><svg id="layout"></svg></div>
       <div id="park"></div>
       <div class="legend">
-        <span><b>담당 세부</b></span>
-        <span><i style="background:#d9d9d9;border:1px solid #444"></i>1세부</span>
-        <span><i style="background:#c9dcff;border:1px solid #4a78c8"></i>2세부</span>
-        <span><i style="background:#ffc9c9;border:1px solid #c94a4a"></i>3세부</span>
-        <span><i style="background:#dcf7b4;border:1px solid #8ab648"></i>4세부</span>
-        <span><i style="background:#dccdf0;border:1px solid #8463b0"></i>5세부</span>
-        <span class="sep"></span>
-        <span><i style="background:#1d2430"></i>① 로봇이 꺼내는 곳</span>
-        <span><i style="background:#e8710a"></i>② 로봇이 놓는 곳 / 작동 중인 장비</span>
-        <span><i style="background:#1d2430;border-radius:6px;width:22px"></i>검은 숫자 = 지금까지 사용 횟수</span>
-        <span><i style="background:rgba(232,113,10,.35)"></i>레일의 주황 = 자주 지나간 구간</span>
-        <span>흐린 장비 = 이 경로에서 안 씀</span>
-        <span class="sep"></span>
-        <span><b>실물</b></span>
-        <span><i style="background:#0b8043"></i>실물 준비 완료 (색이 채워진 칸)</span>
-        <span><i style="background:#fff;border:1.5px dashed #8a94a3"></i>준비 전 (점선 + 빗금)</span>
-        <span class="sep"></span>
-        <span>레일 점선 = 레일 구간 경계 (3/2/3칸, 로봇은 전 구간 이동)</span>
+        <span><i style="background:#dccdf0;border:1.5px solid #8463b0"></i>색이 채워진 칸 = 실물 준비 완료 (색 = 담당 세부)</span>
+        <span><i style="background:#fff;border:1.5px dashed #8a94a3"></i>흰 칸 + 점선 = 준비 전</span>
+        <span><i style="background:#e8710a"></i>주황 = 지금 쓰는 장비</span>
+        <span><i style="background:#1d2430;border-radius:6px;width:22px"></i>검은 숫자 = 사용 횟수</span>
       </div>
-      <div class="kpis">
-        <div class="kpi"><b id="kMoves">0</b><span>로봇이 옮긴 횟수</span></div>
-        <div class="kpi"><b id="kTime">0</b><span>여기까지 걸린 시간</span></div>
-        <div class="kpi"><b id="kEmpty">0</b><span>집으러 간 거리 (m)</span></div>
-        <div class="kpi"><b id="kDist">0</b><span>로봇 총 이동 거리 (m)</span></div>
-        <div class="kpi"><b id="kLoad">0</b><span>물건을 들고 이동 (m)</span></div>
-      </div>
+      <details id="legendMore"><summary>표시 더 보기 (담당 세부 색, 레일 표시)</summary>
+        <div class="legend">
+          <span><b>담당 세부</b></span>
+          <span><i style="background:#d9d9d9;border:1px solid #444"></i>1세부</span>
+          <span><i style="background:#c9dcff;border:1px solid #4a78c8"></i>2세부</span>
+          <span><i style="background:#ffc9c9;border:1px solid #c94a4a"></i>3세부</span>
+          <span><i style="background:#dcf7b4;border:1px solid #8ab648"></i>4세부</span>
+          <span><i style="background:#dccdf0;border:1px solid #8463b0"></i>5세부</span>
+          <span class="sep"></span>
+          <span><i style="background:#1d2430"></i>① 로봇이 꺼내는 곳</span>
+          <span><i style="background:#e8710a"></i>② 로봇이 놓는 곳 / 작동 중인 장비</span>
+          <span><i style="background:rgba(232,113,10,.35)"></i>레일의 주황 = 자주 지나간 구간</span>
+          <span>흐린 장비 = 이 경로에서 안 씀</span>
+          <span>레일 점선 = 레일 구간 경계 (3/2/3칸, 로봇은 전 구간 이동)</span>
+        </div>
+      </details>
     </div>
 
     <div class="panel" style="margin-top:12px">
-      <h2>③ 장비 사용 통계 · 배치 비교 <span class="h2s">— 사용 횟수는 위에서 진행한 지점까지 집계됩니다</span></h2>
+      <h2>③ 한 스텝씩 보기 <span class="h2s">— 막대를 클릭하면 그 지점으로 이동합니다</span></h2>
+      <div id="stages"></div>
+      <div class="controls">
+        <button id="first">⏮ 처음</button>
+        <button id="prev">◀ 이전 스텝</button>
+        <button id="play" class="primary">▶ 재생</button>
+        <button id="next">다음 스텝 ▶</button>
+        <button id="last">끝 ⏭</button>
+        <label>재생 속도 <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+        <span id="pos"></span>
+        <span class="keys">키보드: ← → 한 스텝, Space 재생</span>
+      </div>
+      <div id="now"><div id="nowText"></div></div>
+      <details id="stepsBox"><summary id="stepsSum">전체 스텝 목록 펼치기</summary><div id="steps"></div></details>
+    </div>
+
+    <div class="panel" style="margin-top:12px">
+      <h2>④ 장비 사용 통계 · 배치 비교 <span class="h2s">— 사용 횟수는 ③에서 진행한 지점까지 집계됩니다</span></h2>
       <div class="tabs" id="tabs">
         <button data-t="bar" class="sel">장비별 사용 횟수</button>
-        <button data-t="case">배치 case 비교</button>
+        <button data-t="case">배치 case 비교 (자세히)</button>
       </div>
       <div id="tab"></div>
     </div>
   </div>
-
-  <div class="panel" id="steps"></div>
 </main>
 
 <script>
@@ -241,16 +265,16 @@ const T_PICK = 4, T_PLACE = 4; // s, 집고 놓는 데 걸리는 시간 (가정)
 /* 배치 case — 탭에서 서로 비교합니다. 모두 8칸(큐비컬) 기준.
    현미경(MIC)과 microplate reader(MPR)를 각각 하나의 큐비컬로 배치했습니다. */
 const CASES = [
-  {key:'A', name:'A. 기본 (문서 배치 + 현미경·리더 추가)', note:'v1.2 문서 배치 뒤에 현미경과 microplate reader를 이어 붙인 배치',
-   cols:8, top:['CEN','LH8','LH96','INC','FER','PEX','PEX','MIC'], bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK','MPR']},
-  {key:'B', name:'B. 액체 핸들러 중앙 집중', note:'가장 많이 쓰이는 액체 핸들러 2대를 가운데에 두고 시약·소모품을 양옆에 배치',
+  {key:'A', name:'A. 액체 핸들러 중앙 집중 (기본)', note:'가장 많이 쓰이는 액체 핸들러 2대를 가운데에 두고 시약·소모품을 양옆에 배치 — 지금 경로에서 로봇이 가장 덜 움직이는 배치',
    cols:8, top:['CEN','STO','LH8','LH96','INC','PEX','PEX','MIC'], bot:['SEAL','CAP','HOTEL','PCR','CPK','CPK','FER','MPR']},
-  {key:'C', name:'C. 세부별 그룹화', note:'담당 세부끼리 모아 배치 — 장비 반입과 유지보수에 유리한 배치',
-   cols:8, top:['PEX','PEX','FER','CPK','CPK','CEN','SEAL','MIC'], bot:['LH8','LH96','HOTEL','STO','CAP','PCR','INC','MPR']},
-  {key:'D', name:'D. 이송 빈도 기반 (왕복 최소화)', note:'서로 자주 오가는 짝(시약↔캡·핸들러, 씰러↔인큐베이터)을 붙인 배치',
+  {key:'B', name:'B. 이송 빈도 기반 (왕복 최소화)', note:'서로 자주 오가는 짝(시약↔캡·핸들러, 씰러↔인큐베이터)을 붙인 배치',
    cols:8, top:['CEN','CAP','LH8','LH96','SEAL','INC','CPK','CPK'], bot:['MIC','STO','HOTEL','FER','PCR','MPR','PEX','PEX']},
-  {key:'E', name:'E. 동선 양 끝 최소화', note:'한 대가 레일 전체를 다니므로, 자주 쓰는 장비를 가운데에 모아 끝까지 가는 일을 줄인 배치',
-   cols:8, top:['STO','CAP','LH8','CEN','SEAL','LH96','INC','MIC'], bot:['HOTEL','PCR','MPR','FER','PEX','PEX','CPK','CPK']}
+  {key:'C', name:'C. 문서 기본 배치 (v1.2 + 현미경·리더)', note:'v1.2 문서의 배치 그대로에 현미경과 microplate reader를 이어 붙인 배치 — 비교의 출발점',
+   cols:8, top:['CEN','LH8','LH96','INC','FER','PEX','PEX','MIC'], bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK','MPR']},
+  {key:'D', name:'D. 동선 양 끝 최소화', note:'한 대가 레일 전체를 다니므로, 자주 쓰는 장비를 가운데에 모아 끝까지 가는 일을 줄인 배치',
+   cols:8, top:['STO','CAP','LH8','CEN','SEAL','LH96','INC','MIC'], bot:['HOTEL','PCR','MPR','FER','PEX','PEX','CPK','CPK']},
+  {key:'E', name:'E. 세부별 그룹화', note:'담당 세부끼리 모아 배치 — 장비 반입과 유지보수에 유리하지만 동선은 길어집니다',
+   cols:8, top:['PEX','PEX','FER','CPK','CPK','CEN','SEAL','MIC'], bot:['LH8','LH96','HOTEL','STO','CAP','PCR','INC','MPR']}
 ];
 const DEFAULT_LAYOUT = {cols:CASES[0].cols, top:CASES[0].top.slice(), bot:CASES[0].bot.slice(), park:[]};
 const HOME = 'HOTEL';
@@ -422,20 +446,21 @@ const ALL = RAW.map(r=>{
 /* ===================== 상태 ===================== */
 let L = loadLayout();
 let READY = loadReady();
-let caseKey = localStorage.getItem('kbdx-case') || 'A';
+let caseKey = localStorage.getItem('kbdx-case-v3') || 'A';
 let wfOn = new Set([1,2,3,4,5,6,7,8]);
 let withInf = true;
 let steps = [];      // 현재 선택된 프로토콜
 let info = [];       // 스텝별 일정(로봇 배정·시각)
 let SIM = null;      // 현재 배치의 시뮬레이션 결과
+let CASE_RUNS = [];  // 배치 case별 시뮬레이션 결과 (카드·비교표에서 함께 씁니다)
 let cur = -1;        // 현재 스텝 인덱스 (-1 = 시작 전)
 let playing = false, animId = 0, editing = false, readyMode = false, sel = null, tab = 'bar';
 
 function loadLayout(){
-  try{ const s = JSON.parse(localStorage.getItem('kbdx-layout-v2')); if(s && s.top && s.bot) return s; }catch(e){}
+  try{ const s = JSON.parse(localStorage.getItem('kbdx-layout-v3')); if(s && s.top && s.bot) return s; }catch(e){}
   return JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
 }
-function saveLayout(){ try{ localStorage.setItem('kbdx-layout-v2', JSON.stringify(L)); localStorage.setItem('kbdx-case', caseKey); }catch(e){} }
+function saveLayout(){ try{ localStorage.setItem('kbdx-layout-v3', JSON.stringify(L)); localStorage.setItem('kbdx-case-v3', caseKey); }catch(e){} }
 function loadReady(){
   try{ const s = JSON.parse(localStorage.getItem('kbdx-ready-v1')); if(s) return Object.assign({}, READY_DEFAULT, s); }catch(e){}
   return Object.assign({}, READY_DEFAULT);
@@ -546,16 +571,44 @@ function simulate(Lx, stepList){
 function build(){
   steps = ALL.filter(s => wfOn.has(s.wf) && (withInf || !s.inf));
   SIM = simulate(L, steps); info = SIM.info;
+  CASE_RUNS = CASES.map(c=>({c, r:simulate(layoutOfCase(c), steps)}));
   const used = new Set(); steps.forEach(s=>{used.add(s.a); if(s.b) used.add(s.b);});
   const missing = [...used].filter(u=>!place(u));
-  const notReady = [...used].filter(u=>place(u) && !READY[u]);
   const w = document.getElementById('warn');
-  const msg = [];
-  if(missing.length) msg.push('레일에 배치되지 않은 사용 장비: ' + missing.map(u=>UNITS[u].short).join(', ') + ' — 배치 편집에서 칸에 놓아 주세요 (동선 계산에서 제외됨).');
-  if(notReady.length) msg.push('실물 준비가 안 된 장비를 쓰는 경로입니다: ' + notReady.map(u=>UNITS[u].short).join(', ') + ' (시뮬레이션에는 그대로 포함됩니다).');
-  w.style.display = msg.length ? 'block' : 'none';
-  w.innerHTML = msg.join('<br>');
+  w.style.display = missing.length ? 'block' : 'none';
+  w.innerHTML = missing.length ? '레일에 배치되지 않은 사용 장비: ' + missing.map(u=>UNITS[u].short).join(', ') + ' — 배치 편집에서 칸에 놓아 주세요 (동선 계산에서 제외됨).' : '';
+  renderReadySum(used);
   if(cur >= steps.length) cur = steps.length-1;
+}
+// 실물 준비 현황 한 줄 요약
+function renderReadySum(used){
+  const placed = [...new Set([...L.top, ...L.bot].filter(Boolean))];
+  const ok = placed.filter(u=>READY[u]), no = placed.filter(u=>!READY[u]);
+  const inPath = no.filter(u=>used.has(u));
+  document.getElementById('readySum').innerHTML =
+    `<span class="dot" style="background:#0b8043"></span><b>장비 ${placed.length}대 중 ${ok.length}대 실물 준비 완료</b>`+
+    (no.length ? ` · 준비 전 ${no.length}대: ${no.map(u=>UNITS[u].short).join(', ')}` : '')+
+    (inPath.length ? ` <span style="color:#6b7685">(이 중 ${inPath.length}대는 지금 경로에서 사용 — 시뮬레이션에는 그대로 포함됩니다)</span>` : '');
+}
+// 배치 case 카드
+function workOf(r){ return r.rob.reduce((a,x)=>a+x.busy,0); }
+function renderCards(){
+  const best = Math.min(...CASE_RUNS.map(o=>workOf(o.r)));
+  const edited = JSON.stringify([L.cols,L.top,L.bot]) !== JSON.stringify([caseOf(caseKey).cols, caseOf(caseKey).top, caseOf(caseKey).bot]);
+  let h = CASE_RUNS.map(({c,r})=>{
+    const w = workOf(r), on = c.key===caseKey && !edited;
+    return `<button class="cc ${on?'on':''} ${w===best?'best':''}" data-k="${c.key}" title="${c.note}">`+
+      `<div class="nm">${on?'▶ ':''}${c.name}${w===best?' 🏆':''}</div>`+
+      `<div><span class="big2">${fmtT(w)}</span><span class="rel">${(w/best*100).toFixed(0)}%</span></div>`+
+      `<div class="sub2">로봇 작업 시간 · 이동 ${((r.distLoad+r.distEmpty)/1000).toFixed(0)} m</div></button>`;
+  }).join('');
+  if(edited){
+    const r = simulate(L, steps), w = workOf(r);
+    h += `<button class="cc on" data-k="__edit" title="직접 편집한 배치"><div class="nm">▶ 지금 화면의 배치 (직접 편집함)</div>`+
+      `<div><span class="big2">${fmtT(w)}</span><span class="rel">${(w/best*100).toFixed(0)}%</span></div>`+
+      `<div class="sub2">로봇 작업 시간 · 이동 ${((r.distLoad+r.distEmpty)/1000).toFixed(0)} m</div></button>`;
+  }
+  document.getElementById('caseCards').innerHTML = h;
 }
 // 0..upto 스텝까지의 누적 통계
 function stats(upto){
@@ -620,17 +673,16 @@ function renderLayout(){
       const selected = sel && sel.id===id, ready = !!READY[id];
       const dash = selected ? '7 4' : (ready ? '' : '8 5');
       h += `<g class="unit" data-row="${row}" data-i="${i}" opacity="${tot||editing?1:0.45}">`+
-           `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="${ready?G.fill:'#fff'}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`+
-           (ready ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="url(#hatch)" opacity=".75" pointer-events="none"/>`);
+           `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="${ready?G.fill:'#fff'}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
       const lines = U.name, ly = y+UH/2 - (lines.length-1)*7 + 10;
       lines.forEach((t,k)=>{ h += `<text x="${x+w/2}" y="${ly+k*14}" text-anchor="middle" font-size="${k?10.5:12.5}" ${k?'fill="#444"':'font-weight="700"'}>${esc(t)}</text>`; });
       // 담당 세부 표시
       h += `<rect x="${x+7}" y="${y+7}" width="40" height="18" rx="5" fill="#fff" stroke="${G.stroke}" stroke-width="1.2"/><text x="${x+27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">${U.g}세부</text>`;
       // 누적 사용 횟수
       h += `<rect x="${x+w-47}" y="${y+7}" width="40" height="18" rx="9" fill="${n?INK:'#fff'}" stroke="${INK}" stroke-width="1"/><text x="${x+w-27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="${n?'#fff':INK}">${n}회</text>`;
-      // 실물 준비 완료 / 준비 전
-      h += `<rect x="${x+7}" y="${y+UH-25}" width="${ready?74:58}" height="18" rx="5" fill="${ready?'#0b8043':'#fff'}" stroke="${ready?'#0b8043':'#8a94a3'}" stroke-width="1.2" ${ready?'':'stroke-dasharray="4 3"'}/>`+
-           `<text x="${x+7+(ready?37:29)}" y="${y+UH-12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ready?'#fff':'#6b7685'}">${ready?'실물 준비 완료':'준비 전'}</text>`;
+      // 준비 전인 장비에만 표시합니다 (준비 완료는 색이 채워진 것으로 구분)
+      if(!ready) h += `<rect x="${x+7}" y="${y+UH-25}" width="58" height="18" rx="5" fill="#fff" stroke="#8a94a3" stroke-width="1.2" stroke-dasharray="4 3"/>`+
+           `<text x="${x+36}" y="${y+UH-12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6b7685">준비 전</text>`;
       h += `<title>${esc(U.short)} (${U.g}세부) — ${ready?'실물 준비 완료':'실물 준비 전'} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
       if(lab){ const bw=100, bx=x+w/2-bw/2, by = row==='top' ? y+UH-8 : y-12;
         over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${x+w/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`; }
@@ -645,7 +697,7 @@ function renderLayout(){
            `<path d="M${px(lg.to)} ${yy-10}l${-dir*9} -5v10z" fill="${c}"/>`;
     });
   }
-  svg.innerHTML = `<defs><pattern id="hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><line x1="0" y1="0" x2="0" y2="7" stroke="#c5ccd6" stroke-width="3"/></pattern></defs>` + h + `<g id="scara"></g>` + over;
+  svg.innerHTML = h + `<g id="scara"></g>` + over;
   drawRobots(cur>=0 ? info[cur].pos : homePos(), s && s.type==='m' ? s.b : null, -1);
 }
 function homePos(){ const B = zoneBounds(L); const o=[]; for(let r=0;r<NR;r++) o.push((B[r]+B[r+1])/2*PITCH); return o; }
@@ -691,17 +743,21 @@ function renderNow(){
     else
       el.innerHTML = head + `<div class="big">⚙ <span class="pB">${UNITS[s.a].short}</span> 장비가 작동합니다</div><div class="meta">${esc(s.text)} · 이 동안 로봇은 다른 스텝을 진행할 수 있습니다</div>` + tline;
   }
-  const S = stats(cur);
-  document.getElementById('kDist').textContent = ((S.empty+S.load)/1000).toFixed(1);
-  document.getElementById('kLoad').textContent = (S.load/1000).toFixed(1);
-  document.getElementById('kTime').textContent = fmtT(S.span);
-  document.getElementById('kEmpty').textContent = (S.empty/1000).toFixed(1);
-  document.getElementById('kMoves').textContent = S.moves;
+  const T = stats(steps.length-1), best = CASE_RUNS.length ? Math.min(...CASE_RUNS.map(o=>workOf(o.r))) : 0;
+  const w = SIM.rob.reduce((a,x)=>a+x.busy,0);
+  document.getElementById('kWork').textContent = fmtT(w);
+  document.getElementById('kWorkRel').textContent = best ? `· 가장 좋은 배치 대비 ${(w/best*100).toFixed(0)}%` : '';
+  document.getElementById('kDist').textContent = ((T.empty+T.load)/1000).toFixed(1);
+  document.getElementById('kLoad').textContent = (T.load/1000).toFixed(1);
+  document.getElementById('kEmpty').textContent = (T.empty/1000).toFixed(1);
+  document.getElementById('kTime').textContent = fmtT(T.span);
+  document.getElementById('kMoves').textContent = T.moves;
   document.getElementById('pos').textContent = `스텝 ${cur+1} / ${steps.length}`;
   renderStages();
 }
 function renderSteps(){
-  let h = '<h2>전체 스텝 목록 <span class="h2s">— 클릭하면 그 스텝으로 이동 (⇄ 로봇 이송, ⚙ 장비 작동)</span></h2>', wf=0, uo='';
+  document.getElementById('stepsSum').textContent = `전체 스텝 목록 ${steps.length}개 — 펼쳐서 보기 (클릭하면 그 스텝으로 이동)`;
+  let h = '', wf=0, uo='';
   steps.forEach((s,i)=>{
     if(s.wf!==wf){ wf=s.wf; h += `<div class="wfh">${wf}. ${WF[wf]}</div>`; }
     if(s.uo!==uo){ uo=s.uo; h += `<div class="uoh">${uo} ${UO[uo]}</div>`; }
@@ -732,9 +788,9 @@ function renderTab(){
     }
   } else {
     // 배치 case 비교 — 같은 프로토콜을 case마다 로봇 3대로 돌려 결과를 견줍니다
-    const runs = CASES.map(c=>({c, r:simulate(layoutOfCase(c), steps)}));
+    const runs = CASE_RUNS;
     const cur2 = simulate(L, steps);
-    const work = r => r.rob.reduce((a,x)=>a+x.busy,0);           // 로봇이 실제로 일한 시간 합계
+    const work = workOf;
     const bestW = Math.min(...runs.map(o=>work(o.r)));
     const bestM = Math.min(...runs.map(o=>o.r.makespan));
     h += `<div class="hint" style="margin:0 0 8px">같은 프로토콜(스텝 ${steps.length}개)을 배치 case마다 <b>스카라 1대</b>로 돌린 결과입니다. 총 소요 시간은 <b>배양·PCR 같은 장비 동작 시간이 대부분</b>이라 배치를 바꿔도 거의 그대로입니다. 배치의 좋고 나쁨은 <b>로봇 작업 시간</b>과 <b>이동 거리</b>로 보세요 (🏆 = 가장 적음).</div>`;
@@ -756,7 +812,7 @@ function renderTab(){
 }
 
 /* ===================== 진행 제어 ===================== */
-function renderAll(scroll=true){ renderLayout(); renderNow(); markSteps(scroll); renderTab(); }
+function renderAll(scroll=true){ renderCards(); renderLayout(); renderNow(); markSteps(scroll); renderTab(); }
 function go(i, animate){
   cancelAnimationFrame(animId);
   i = Math.max(-1, Math.min(steps.length-1, i));
@@ -881,14 +937,12 @@ $('play').onclick  = ()=>{ if(playing) return setPlaying(false); if(cur>=steps.l
 $('stages').addEventListener('click', e=>{ const g=e.target.closest('.sg'); if(!g) return; const r=g.getBoundingClientRect(), n=+g.dataset.n; setPlaying(false); go(+g.dataset.start + Math.min(n-1, Math.floor((e.clientX-r.left)/r.width*n))); });
 $('steps').addEventListener('click', e=>{ const r=e.target.closest('.st'); if(r){ setPlaying(false); go(+r.dataset.i); } });
 $('tabs').addEventListener('click', e=>{ const b=e.target.closest('button'); if(!b) return; tab=b.dataset.t; document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('sel',x===b)); renderTab(); });
-function renderCaseSel(){
-  $('caseSel').innerHTML = CASES.map(c=>`<option value="${c.key}" ${c.key===caseKey?'selected':''}>${c.name}</option>`).join('');
-}
-$('caseSel').onchange = e=>{
-  caseKey = e.target.value; const c = caseOf(caseKey);
+$('caseCards').addEventListener('click', e=>{
+  const b = e.target.closest('.cc'); if(!b || b.dataset.k==='__edit') return;
+  caseKey = b.dataset.k; const c = caseOf(caseKey);
   L = layoutOfCase(c); sel = null; setPlaying(false); cur = -1;
   saveLayout(); build(); refreshEdit(); renderSteps(); renderAll(false);
-};
+});
 $('inferred').onchange = e=>{ withInf = e.target.checked; resetProtocol(); };
 $('preset').onchange = e=>{ wfOn = new Set(e.target.value.split(',').map(Number)); resetProtocol(); };
 document.addEventListener('keydown', e=>{ if(e.target.tagName==='SELECT'||e.target.tagName==='INPUT') return; if(e.key==='ArrowRight') $('next').click(); else if(e.key==='ArrowLeft') $('prev').click(); else if(e.key===' '){ e.preventDefault(); $('play').click(); } });
@@ -896,7 +950,7 @@ function renderChips(){
   $('wfChips').innerHTML = Object.keys(WF).map(k=>`<span class="chip ${wfOn.has(+k)?'on':''}" data-k="${k}" title="${WF[k]}">${k}. ${WF[k]}</span>`).join('');
 }
 $('wfChips').addEventListener('click', e=>{ const c=e.target.closest('.chip'); if(!c) return; const k=+c.dataset.k; wfOn.has(k) ? wfOn.delete(k) : wfOn.add(k); resetProtocol(); });
-function resetProtocol(){ setPlaying(false); cancelAnimationFrame(animId); cur=-1; renderChips(); renderCaseSel(); build(); renderSteps(); renderAll(false); }
+function resetProtocol(){ setPlaying(false); cancelAnimationFrame(animId); cur=-1; renderChips(); build(); renderSteps(); renderAll(false); }
 
 resetProtocol(); refreshEdit();
 </script>
