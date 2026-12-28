@@ -203,6 +203,7 @@
       <div class="legend">
         <span><i style="background:#dccdf0;border:1.5px solid #8463b0"></i>색이 채워진 칸 = 장비 준비 완료 (색 = 담당 세부)</span>
         <span><i style="background:#fff;border:1.5px dashed #8a94a3"></i>흰 칸 + 점선 = 장비 준비 전</span>
+        <span><i style="background:#dccdf0;border:1.5px dashed #8a94a3;opacity:.6"></i>옅은 색 + 점선 = 한 칸 안의 요소 중 일부만 준비</span>
         <span><i style="background:#e8710a"></i>주황 = 지금 쓰는 장비</span>
         <span><i style="background:#1d2430;border-radius:6px;width:22px"></i>검은 숫자 = 사용 횟수</span>
       </div>
@@ -261,8 +262,8 @@ const UNITS = {
   CAP:  {name:['Cap/Decap','LH Prep'], short:'Cap/Decap', g:5, span:1, c:'#8e24aa'},
   LH8:  {name:['Liquid Handler','8 channel'], short:'Liquid Handler 8ch', g:4, span:1, c:'#7cb342'},
   LH96: {name:['Liquid Handler','96 channel'], short:'Liquid Handler 96ch', g:4, span:1, c:'#2e7d32'},
-  INC:  {name:['Shaking Incubator','(Incubator)'], short:'Shaking Incubator (Incubator)', g:5, span:1, c:'#f4511e'},
-  FER:  {name:['Shaking Incubator','(Sensing Platform)'], short:'Shaking Incubator (Sensing Platform)', g:2, span:1, c:'#1e88e5'},
+  SHK:  {name:['Shaking Incubator'], short:'Shaking Incubator', g:5, span:1, c:'#f4511e',
+         parts:[{nm:'Incubator', g:5, key:'SHK'}, {nm:'Sensing Platform', g:2, key:'SHK2'}]},
   PEX:  {name:['Plasmid Extraction','(2모듈)'], short:'Plasmid Extraction', g:1, span:2, c:'#546e7a'},
   SEAL: {name:['Plate Seal/Peel'], short:'Plate Seal/Peel', g:5, span:1, c:'#d81b60'},
   PCR:  {name:['PCR','(Thermocycler)'], short:'PCR', g:5, span:1, c:'#00acc1'},
@@ -282,15 +283,15 @@ const T_PICK = 4, T_PLACE = 4; // s, 집고 놓는 데 걸리는 시간 (가정)
    현미경(MIC)과 microplate reader(MPR)를 각각 하나의 큐비컬로 배치했습니다. */
 const CASES = [
   {key:'A', name:'A. 기계연 배치 (레일 3,2만 사용) · 기본', note:'v1.2 문서의 기계연 배치에 현미경과 microplate reader를 이어 붙인 배치 — 비교의 출발점',
-   cols:8, top:['CEN','LH8','LH96','INC','FER','PEX','PEX','MIC'], bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK','MPR']},
+   cols:8, top:['CEN','LH8','LH96','SHK',null,'PEX','PEX','MIC'], bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK','MPR']},
   {key:'B', name:'B. 액체 핸들러 중앙 집중', note:'가장 많이 쓰이는 액체 핸들러 2대를 가운데에 두고 시약·소모품을 양옆에 배치',
-   cols:8, top:['CEN','STO','LH8','LH96','INC','PEX','PEX','MIC'], bot:['SEAL','CAP','HOTEL','PCR','CPK','CPK','FER','MPR']},
+   cols:8, top:['CEN','STO','LH8','LH96','SHK','PEX','PEX','MIC'], bot:['SEAL','CAP','HOTEL','PCR','CPK','CPK',null,'MPR']},
   {key:'C', name:'C. 이송 빈도 기반 (왕복 최소화)', note:'서로 자주 오가는 짝(시약↔캡·핸들러, 씰러↔인큐베이터)을 붙인 배치',
-   cols:8, top:['CEN','CAP','LH8','LH96','SEAL','INC','CPK','CPK'], bot:['MIC','STO','HOTEL','FER','PCR','MPR','PEX','PEX']},
+   cols:8, top:['CEN','CAP','LH8','LH96','SEAL','SHK','CPK','CPK'], bot:['MIC','STO','HOTEL',null,'PCR','MPR','PEX','PEX']},
   {key:'D', name:'D. 동선 양 끝 최소화', note:'한 대가 레일 전체를 다니므로, 자주 쓰는 장비를 가운데에 모아 끝까지 가는 일을 줄인 배치',
-   cols:8, top:['STO','CAP','LH8','CEN','SEAL','LH96','INC','MIC'], bot:['HOTEL','PCR','MPR','FER','PEX','PEX','CPK','CPK']},
+   cols:8, top:['STO','CAP','LH8','CEN','SEAL','LH96','SHK','MIC'], bot:['HOTEL','PCR','MPR',null,'PEX','PEX','CPK','CPK']},
   {key:'E', name:'E. 세부별 그룹화', note:'담당 세부끼리 모아 배치 — 장비 반입과 유지보수에 유리하지만 동선은 길어집니다',
-   cols:8, top:['PEX','PEX','FER','CPK','CPK','CEN','SEAL','MIC'], bot:['LH8','LH96','HOTEL','STO','CAP','PCR','INC','MPR']}
+   cols:8, top:['PEX','PEX',null,'CPK','CPK','CEN','SEAL','MIC'], bot:['LH8','LH96','HOTEL','STO','CAP','PCR','SHK','MPR']}
 ];
 const DEFAULT_LAYOUT = {cols:CASES[0].cols, top:CASES[0].top.slice(), bot:CASES[0].bot.slice(), park:[]};
 const HOME = 'HOTEL';
@@ -298,12 +299,24 @@ const HOME = 'HOTEL';
 /* 실물 준비 완료 여부 (2026-12-28 기준: 5세부·3세부 장비만 실물 있음).
    "실물 준비 표시" 버튼으로 장비를 클릭해 바꿀 수 있고, 브라우저에 저장됩니다. */
 const READY_DEFAULT = {};
-Object.keys(UNITS).forEach(k=>{ READY_DEFAULT[k] = (UNITS[k].g===5 || UNITS[k].g===3) ? 1 : 0; });
+Object.keys(UNITS).forEach(k=>{
+  const U = UNITS[k];
+  if(U.parts) U.parts.forEach(pt=>{ READY_DEFAULT[pt.key] = (pt.g===5 || pt.g===3) ? 1 : 0; });
+  else READY_DEFAULT[k] = (U.g===5 || U.g===3) ? 1 : 0;
+});
+// 칸 하나의 준비 상태: 'full' | 'part' | 'none'
+function readyState(id){
+  const U = UNITS[id];
+  if(!U.parts) return READY[id] ? 'full' : 'none';
+  const n = U.parts.filter(pt=>READY[pt.key]).length;
+  return n === U.parts.length ? 'full' : (n ? 'part' : 'none');
+}
 
 /* ===================== 프로토콜 (v1.2 세부 동작 시퀀스) ===================== */
 const WF = {1:'DNA 조립',2:'형질 전환',3:'고체 배양',4:'콜로니 피킹',5:'타겟 DNA 증폭 (PCR)',6:'액체 세포 배양',7:'플라스미드 DNA 추출',8:'균주 발효'};
 const UO = {'1.1':'액체 분주 (시약 분주)','1.2':'Thermocycling (DNA 조립)','2.1':'액체 분주 (시약 분주)','2.2':'Heat shock 및 Recovery','3.1':'배양','4.1':'액체 분주 (destination plate 준비)','4.2':'콜로니 피킹','5.1':'액체 분주','5.2':'Thermocycling','6.1':'액체 배양','7.1':'DNA 추출','8.1':'균주 발효'};
 // 유닛오퍼레이션별 액체 핸들러 배정 (용도별 자동 배정)
+const ALIAS = {INC:'SHK', FER:'SHK'};   // 합쳐진 Shaking Incubator
 const LHMAP = {'1.1':'LH8','1.2':'LH8','2.1':'LH96','2.2':'LH96','3.1':'LH96','4.1':'LH96','4.2':'LH96','5.1':'LH8','5.2':'LH8','6.1':'LH96','7.1':'LH96','8.1':'LH8'};
 // [문서 번호, 종류(m=이송/o=장비 동작), 출발 또는 장비, 도착, 이송물, 설명, 보완 여부]
 const RAW = [
@@ -455,7 +468,7 @@ const RAW = [
 ];
 const ALL = RAW.map(r=>{
   const uo = r[0].split('.').slice(0,2).join('.');
-  const lh = x => x==='LH' ? LHMAP[uo] : x;
+  const lh = x => x==='LH' ? LHMAP[uo] : (ALIAS[x] || x);
   return {id:r[0], wf:+r[0][0], uo, type:r[1], a:lh(r[2]), b:lh(r[3]), item:r[4]||'', text:r[5], inf:!!r[6]};
 });
 
@@ -600,12 +613,17 @@ function build(){
 // 실물 준비 현황 한 줄 요약
 function renderReadySum(used){
   const placed = [...new Set([...L.top, ...L.bot].filter(Boolean))];
-  const ok = placed.filter(u=>READY[u]), no = placed.filter(u=>!READY[u]);
-  const inPath = no.filter(u=>used.has(u));
+  const ok = placed.filter(u=>readyState(u)==='full'), part = placed.filter(u=>readyState(u)==='part');
+  const no = placed.filter(u=>readyState(u)==='none');
+  const notDone = [...no, ...part].filter(u=>used.has(u));
+  const nm = u => UNITS[u].parts
+    ? UNITS[u].short + ' (' + UNITS[u].parts.filter(pt=>!READY[pt.key]).map(pt=>pt.nm).join(', ') + ' 준비 전)'
+    : UNITS[u].short;
   document.getElementById('readySum').innerHTML =
     `<span class="dot" style="background:#0b8043"></span><b>장비 ${placed.length}대 중 ${ok.length}대 장비 준비 완료</b>`+
+    (part.length ? ` · 일부 요소만 준비 ${part.length}대: ${part.map(nm).join(', ')}` : '')+
     (no.length ? ` · 장비 준비 전 ${no.length}대: ${no.map(u=>UNITS[u].short).join(', ')}` : '')+
-    (inPath.length ? ` <span style="color:#6b7685">(이 중 ${inPath.length}대는 지금 경로에서 사용 — 시뮬레이션에는 그대로 포함됩니다)</span>` : '');
+    (notDone.length ? ` <span style="color:#6b7685">(이 중 ${notDone.length}대는 지금 경로에서 사용 — 시뮬레이션에는 그대로 포함됩니다)</span>` : '');
 }
 // 옮기는 소모품 범례 — 지금 경로에 나오는 것만 보여 줍니다
 function renderItemLegend(){
@@ -725,7 +743,7 @@ function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;',
 function spPill(k){ const G=GROUP[UNITS[k].g]; return `<span class="sp" style="background:${G.fill};border-color:${G.stroke}">${UNITS[k].g}세부</span>`; }
 const RCOL = ['#1d2430','#2e5fa3','#7b3fa0'];
 /* 좁은 화면에서는 레일을 세로로 세우고 장비를 좌우에 둡니다 (폰 세로 화면용) */
-const VC = {CH:96, MY:14, UW:168, RW:66, GAP:16, PAD:12};
+const VC = {CH:130, MY:14, UW:120, RW:66, GAP:16, PAD:12};  // 1모듈 = 120×120 정사각형
 let VERT = false;
 function wantVert(){ return true; }  // 레일·장비를 항상 세로로 둡니다 (글자는 가로 그대로)
 function geom(){
@@ -782,31 +800,41 @@ function renderLayout(){
       else if(s && s.type==='m' && isA && isB){ stroke=ACC; sw=4.5; lab='정위치'; lc=ACC; }
       else if(s && s.type==='m' && isB){ stroke=ACC; sw=4.5; lab='② 여기에 놓음'; lc=ACC; }
       else if(s && s.type==='m' && isA){ stroke=INK; sw=4.5; lab='① 여기서 꺼냄'; lc=INK; }
-      const selected = sel && sel.id===id, ready = !!READY[id];
-      const dash = selected ? '7 4' : (ready ? '' : '8 5');
+      const selected = sel && sel.id===id, rs = readyState(id), ready = rs==='full';
+      const dash = selected ? '7 4' : (rs==='full' ? '' : '8 5');
       h += `<g class="unit" data-row="${row}" data-i="${i}" opacity="${tot||editing?1:0.45}">`+
-           `<rect class="${cls}" x="${u.x}" y="${u.y}" width="${u.w}" height="${u.h}" rx="12" fill="${ready?GR.fill:'#fff'}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
-      const lines = U.name, lsp = G.vert ? 13 : 14;
-      const ly = G.vert ? u.y + Math.max(34, u.h/2 - (lines.length-1)*6.5) : u.y+u.h/2-(lines.length-1)*7+2;
-      lines.forEach((t,k)=>{ h += `<text x="${u.x+u.w/2}" y="${ly+k*lsp}" text-anchor="middle" font-size="${k?10.5:12.5}" ${k?'fill="#444"':'font-weight="700"'}>${esc(t)}</text>`; });
-      const lw = ready ? 82 : 76;
-      // 담당 세부 (왼쪽 위)
-      h += `<rect x="${u.x+7}" y="${u.y+7}" width="40" height="18" rx="5" fill="#fff" stroke="${GR.stroke}" stroke-width="1.2"/><text x="${u.x+27}" y="${u.y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">${U.g}세부</text>`;
-      // 사용 횟수 / 장비 준비 상태
-      const cntX = G.vert ? u.x+u.w-47 : u.x+u.w-47, cntY = G.vert ? u.y+u.h-25 : u.y+7;
-      h += `<rect x="${cntX}" y="${cntY}" width="40" height="18" rx="9" fill="${n?INK:'#fff'}" stroke="${INK}" stroke-width="1"/><text x="${cntX+20}" y="${cntY+13}" text-anchor="middle" font-size="11" font-weight="700" fill="${n?'#fff':INK}">${n}회</text>`;
-      const rdX = G.vert ? u.x+u.w-lw-7 : u.x+7, rdY = G.vert ? u.y+7 : u.y+u.h-25;
-      h += `<rect x="${rdX}" y="${rdY}" width="${lw}" height="18" rx="5" fill="${ready?'#e8f3ec':'#fff'}" stroke="${ready?'#0b8043':'#8a94a3'}" stroke-width="1.2" ${ready?'':'stroke-dasharray="4 3"'}/>`+
-           `<text x="${rdX+lw/2}" y="${rdY+13}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ready?'#0b8043':'#6b7685'}">${ready?'장비 준비 완료':'장비 준비 전'}</text>`;
-      h += `<title>${esc(U.short)} (${U.g}세부) — ${ready?'장비 준비 완료':'장비 준비 전'} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
+           `<rect class="${cls}" x="${u.x}" y="${u.y}" width="${u.w}" height="${u.h}" rx="12" fill="${rs==='none'?'#fff':GR.fill}" fill-opacity="${rs==='part'?0.55:1}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
+      // 담당 세부 (왼쪽 위) · 사용 횟수 (오른쪽 위)
+      if(!U.parts) h += `<rect x="${u.x+7}" y="${u.y+7}" width="40" height="18" rx="5" fill="#fff" stroke="${GR.stroke}" stroke-width="1.2"/><text x="${u.x+27}" y="${u.y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">${U.g}세부</text>`;
+      h += `<rect x="${u.x+u.w-47}" y="${u.y+7}" width="40" height="18" rx="9" fill="${n?INK:'#fff'}" stroke="${INK}" stroke-width="1"/><text x="${u.x+u.w-27}" y="${u.y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="${n?'#fff':INK}">${n}회</text>`;
+      // 장비 이름 (칸 너비에 맞춰 글자 크기를 줄입니다)
+      const lines = U.name, lsp = 14, fit = t => Math.min(12.5, (u.w-14)/(t.length*0.62));
+      const ly = U.parts ? u.y+38 : u.y + u.h/2 - (lines.length-1)*7 + 2;
+      lines.forEach((t,k)=>{ h += `<text x="${u.x+u.w/2}" y="${ly+k*lsp}" text-anchor="middle" font-size="${k?Math.min(10.5,fit(t)):fit(t)}" ${k?'fill="#444"':'font-weight="700"'}>${esc(t)}</text>`; });
+      if(U.parts){
+        // 한 칸 안의 요소별 담당 세부와 준비 상태
+        U.parts.forEach((pt,k)=>{
+          const py = u.y+47+k*34, ok = !!READY[pt.key], PG = GROUP[pt.g];
+          h += `<rect x="${u.x+7}" y="${py}" width="${u.w-14}" height="32" rx="6" fill="#fff" stroke="${ok?'#0b8043':'#8a94a3'}" stroke-width="1.1" ${ok?'':'stroke-dasharray="4 3"'} opacity=".95"/>`+
+               `<rect x="${u.x+11}" y="${py+4}" width="32" height="14" rx="4" fill="${PG.fill}" stroke="${PG.stroke}" stroke-width="1"/><text x="${u.x+27}" y="${py+15}" text-anchor="middle" font-size="9" font-weight="700" fill="#1d2430">${pt.g}세부</text>`+
+               `<text x="${u.x+u.w-11}" y="${py+15}" text-anchor="end" font-size="9" font-weight="700" fill="${ok?'#0b8043':'#6b7685'}">${ok?'준비 완료':'준비 전'}</text>`+
+               `<text x="${u.x+u.w/2}" y="${py+28}" text-anchor="middle" font-size="10" font-weight="700" fill="#1d2430">${esc(pt.nm)}</text>`;
+        });
+      } else {
+        const lw = ready ? 82 : 76, rdX = u.x+(u.w-lw)/2, rdY = u.y+u.h-26;
+        h += `<rect x="${rdX}" y="${rdY}" width="${lw}" height="18" rx="5" fill="${ready?'#e8f3ec':'#fff'}" stroke="${ready?'#0b8043':'#8a94a3'}" stroke-width="1.2" ${ready?'':'stroke-dasharray="4 3"'}/>`+
+             `<text x="${rdX+lw/2}" y="${rdY+13}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ready?'#0b8043':'#6b7685'}">${ready?'장비 준비 완료':'장비 준비 전'}</text>`;
+      }
+      const stT = rs==='full' ? '장비 준비 완료' : rs==='part' ? '일부 요소만 준비 완료' : '장비 준비 전';
+      h += `<title>${esc(U.short)} — ${stT} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
       if(lab){
-        const bw = 100;
-        const bx = G.vert ? (row==='top' ? u.x+u.w-bw-6 : u.x+6) : u.x+u.w/2-bw/2;
-        const by = G.vert ? u.y+u.h-26 : (row==='top' ? u.y+u.h-8 : u.y-12);
-        over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${bx+bw/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`;
-        // 지금 옮기는 소모품 그림
+        const bw = G.vert ? 82 : 100;
+        const bx = G.vert ? u.x+u.w-bw-5 : u.x+u.w/2-bw/2;
+        const by = G.vert ? u.y+u.h-25 : (row==='top' ? u.y+u.h-8 : u.y-12);
+        over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${bx+bw/2}" y="${by+14}" text-anchor="middle" font-size="${G.vert?10:11}" fill="#fff" font-weight="700">${lab}</text>`;
+        // 지금 옮기는 소모품 그림 (칸 안에 둡니다)
         if(s && s.type==='m' && s.item){
-          const ix = G.vert ? bx-30 : bx-28, iy = by+1;
+          const ix = G.vert ? u.x+6 : bx-28, iy = by+1;
           over += `<g transform="translate(${ix},${iy})"><rect x="-2" y="-2" width="28" height="21" rx="4" fill="#fff" stroke="${lc}" stroke-width="1.5"/>${iconMarkup(itemStyle(s.item),1,1,22,16)}</g>`;
         }
       }
@@ -1037,7 +1065,18 @@ function refreshEdit(){
 const $ = id => document.getElementById(id);
 $('layout').addEventListener('click', e=>{
   const g = e.target.closest('.unit'); if(!g) return;
-  if(readyMode){ const id = L[g.dataset.row][+g.dataset.i]; if(id){ READY[id] = READY[id]?0:1; saveReady(); build(); renderAll(false); } return; }
+  if(readyMode){
+    const id = L[g.dataset.row][+g.dataset.i];
+    if(id){
+      const U = UNITS[id];
+      if(U.parts){ const ks = U.parts.map(pt=>pt.key), n = ks.filter(k=>READY[k]).length;
+        ks.forEach((k,j)=>{ READY[k] = (n===ks.length) ? (j===0?1:0) : (n===0 ? 1 : 0); });
+        if(n && n<ks.length) ks.forEach(k=>READY[k]=0); else if(n===0) ks.forEach(k=>READY[k]=1);
+      } else READY[id] = READY[id]?0:1;
+      saveReady(); build(); renderAll(false);
+    }
+    return;
+  }
   if(editing) clickCell(g.dataset.row, +g.dataset.i);
 });
 $('readyBtn').onclick = ()=>{
@@ -1045,7 +1084,7 @@ $('readyBtn').onclick = ()=>{
   $('readyBtn').classList.toggle('on', readyMode);
   $('readyBtn').textContent = readyMode ? '✔ 표시 완료' : '실물 준비 표시';
   $('editHint').style.display = readyMode ? 'block' : (editing?'block':'none');
-  if(readyMode) $('editHint').innerHTML = '<b>장비를 클릭하면 「장비 준비 완료 ↔ 장비 준비 전」이 바뀝니다.</b> 지금 값은 2026-12-28 기준 5세부·3세부 장비만 준비 완료로 넣어 둔 것이고, 바꾼 내용은 이 브라우저에만 저장됩니다.';
+  if(readyMode) $('editHint').innerHTML = '<b>장비를 클릭하면 「장비 준비 완료 ↔ 장비 준비 전」이 바뀝니다.</b> Shaking Incubator처럼 한 칸에 요소가 둘이면 누를 때마다 (Incubator만 → 둘 다 준비 전 → 둘 다 준비 완료) 순서로 바뀝니다. 지금 값은 2026-12-28 기준 5세부·3세부만 준비 완료로 넣어 둔 것이고, 바꾼 내용은 이 브라우저에만 저장됩니다.';
   else refreshEdit();
 };
 $('park').addEventListener('click', e=>{
