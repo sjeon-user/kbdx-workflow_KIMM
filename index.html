@@ -836,9 +836,9 @@ function drawRobots(xs, target, actIdx, loaded){
     let arm = '';
     if(p){
       if(G.vert){ const tx = p.row==='top' ? G.rail.x-4 : G.rail.x+G.rail.w+4;
-        arm = `<line x1="${P.x}" y1="${P.y}" x2="${tx}" y2="${P.y}" stroke="${c}" stroke-width="6" stroke-linecap="round"/><circle cx="${tx}" cy="${P.y}" r="5" fill="#ffd54f" stroke="${c}"/>`; }
+        arm = `<line x1="${P.x}" y1="${P.y}" x2="${tx}" y2="${P.y}" stroke="${c}" stroke-width="6" stroke-linecap="round"/>`; }
       else { const ty = p.row==='top' ? G.rail.y-4 : G.rail.y+G.rail.h+4;
-        arm = `<line x1="${P.x}" y1="${P.y}" x2="${P.x}" y2="${ty}" stroke="${c}" stroke-width="6" stroke-linecap="round"/><circle cx="${P.x}" cy="${ty}" r="5" fill="#ffd54f" stroke="${c}"/>`; }
+        arm = `<line x1="${P.x}" y1="${P.y}" x2="${P.x}" y2="${ty}" stroke="${c}" stroke-width="6" stroke-linecap="round"/>`; }
     }
     const body = G.vert ? `<rect x="${P.x-13}" y="${P.y-26}" width="26" height="52" rx="5" fill="#59636f"/>`
                         : `<rect x="${P.x-26}" y="${P.y-13}" width="52" height="26" rx="5" fill="#59636f"/>`;
