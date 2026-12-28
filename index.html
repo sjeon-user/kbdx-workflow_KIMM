@@ -186,7 +186,7 @@
         <span><i style="background:#0b8043"></i>실물 준비 완료 (색이 채워진 칸)</span>
         <span><i style="background:#fff;border:1.5px dashed #8a94a3"></i>준비 전 (점선 + 빗금)</span>
         <span class="sep"></span>
-        <span>레일 점선 = 레일 구간 경계 (3/3/2칸, 로봇은 전 구간 이동)</span>
+        <span>레일 점선 = 레일 구간 경계 (3/2/3칸, 로봇은 전 구간 이동)</span>
       </div>
       <div class="kpis">
         <div class="kpi"><b id="kMoves">0</b><span>로봇이 옮긴 횟수</span></div>
@@ -234,7 +234,7 @@ const UNITS = {
 };
 const PITCH = 1000; // mm, 큐비컬 1칸
 const NR = 1;       // SCARA 로봇 대수 — 1대가 이어 붙인 레일 전체를 다닙니다
-const RAIL_SEG = [3,3,2]; // 레일을 이룬 구간별 큐비컬 수 (3/3/2)
+const RAIL_SEG = [3,2,3]; // 레일을 이룬 구간별 큐비컬 수 (3/2/3)
 const VROB = 500;   // mm/s 레일 이동 속도 (가정)
 const T_PICK = 4, T_PLACE = 4; // s, 집고 놓는 데 걸리는 시간 (가정)
 
