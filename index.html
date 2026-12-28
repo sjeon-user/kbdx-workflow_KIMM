@@ -28,6 +28,20 @@
   .panel h2{font-size:13px;margin:0 0 8px;color:var(--mute);font-weight:600}
   #layoutWrap{overflow-x:auto}
   #layout{display:block;width:100%;min-width:760px;height:auto}
+  @media(max-width:820px){
+    #layout{min-width:0}
+    body{font-size:13.5px}
+    main{padding:10px}
+    header{padding:9px 10px}
+    .panel{padding:10px}
+    .kpis .kpi{min-width:0;flex:1 1 44%}
+    .kpi.sm{flex:1 1 28%}
+    #caseCards{grid-template-columns:1fr}
+    .controls button{padding:8px 10px}
+    .controls{gap:6px}
+    table{font-size:11.5px}
+    .legend{font-size:11.5px}
+  }
   .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
   .controls input[type=range]{flex:1;min-width:160px}
   #now{margin-top:10px;display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:start}
@@ -709,35 +723,59 @@ function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;',
 
 function spPill(k){ const G=GROUP[UNITS[k].g]; return `<span class="sp" style="background:${G.fill};border-color:${G.stroke}">${UNITS[k].g}세부</span>`; }
 const RCOL = ['#1d2430','#2e5fa3','#7b3fa0'];
+/* 좁은 화면에서는 레일을 세로로 세우고 장비를 좌우에 둡니다 (폰 세로 화면용) */
+const VC = {CH:96, MY:14, UW:142, RW:58, GAP:14, PAD:12};
+let VERT = false;
+function wantVert(){ return window.innerWidth < 820; }
+function geom(){
+  const n = L.cols;
+  if(!VERT) return {vert:false, W: MX*2+n*CW, H: SVGH, per: CW,
+    rail:{x:MX, y:RY, w:n*CW, h:RH},
+    unit:(row,i,len)=>({x:MX+i*CW+5, y:row==='top'?TY:BY, w:len*CW-10, h:UH}),
+    pos:mm=>({x:MX+mm*CW/PITCH, y:RY+RH/2})};
+  const LX = VC.PAD, RAILX = LX+VC.UW+VC.GAP, RX = RAILX+VC.RW+VC.GAP;
+  return {vert:true, W: RX+VC.UW+VC.PAD, H: VC.MY*2+n*VC.CH, per: VC.CH, railx:RAILX,
+    rail:{x:RAILX, y:VC.MY, w:VC.RW, h:n*VC.CH},
+    unit:(row,i,len)=>({x: row==='top'?LX:RX, y:VC.MY+i*VC.CH+5, w:VC.UW, h:len*VC.CH-10}),
+    pos:mm=>({x:RAILX+VC.RW/2, y:VC.MY+mm*VC.CH/PITCH})};
+}
 function renderLayout(){
-  const svg = document.getElementById('layout');
-  const W = MX*2 + L.cols*CW;
-  svg.setAttribute('viewBox',`0 0 ${W} ${SVGH}`);
+  VERT = wantVert();
+  const svg = document.getElementById('layout'), G = geom();
+  svg.setAttribute('viewBox',`0 0 ${G.W} ${G.H}`);
+  svg.style.minWidth = G.vert ? '0' : (G.W*0.86)+'px';
   svg.classList.toggle('edit', editing);
   const S = stats(cur), T = stats(steps.length-1), maxBin = Math.max(1,...T.bins), s = steps[cur];
-  const B = railBounds(L);
-  let h = `<rect x="${MX}" y="${RY}" width="${L.cols*CW}" height="${RH}" rx="10" fill="#f3f4f6" stroke="#35557f" stroke-width="2"/>`, over = '';
-  S.bins.forEach((c,b)=>{ if(c) h += `<rect x="${px(b*500)+1}" y="${RY+2}" width="${CW/2-2}" height="${RH-4}" fill="${ACC}" opacity="${0.06+0.34*c/maxBin}"><title>이 구간을 ${c}번 지나감</title></rect>`; });
-  // 이어 붙인 레일의 구간 (큐비컬 3/3/2) — 로봇 1대가 전 구간을 다닙니다
+  const B = railBounds(L), R = G.rail;
+  let h = `<rect x="${R.x}" y="${R.y}" width="${R.w}" height="${R.h}" rx="10" fill="#f3f4f6" stroke="#35557f" stroke-width="2"/>`, over = '';
+  // 자주 지나간 구간
+  S.bins.forEach((c,b)=>{
+    if(!c) return;
+    const p0 = G.pos(b*500), p1 = G.pos((b+1)*500), op = 0.06+0.34*c/maxBin;
+    h += G.vert ? `<rect x="${R.x+2}" y="${p0.y}" width="${R.w-4}" height="${Math.max(1,p1.y-p0.y)}" fill="${ACC}" opacity="${op}"><title>이 구간을 ${c}번 지나감</title></rect>`
+                : `<rect x="${p0.x+1}" y="${R.y+2}" width="${Math.max(1,p1.x-p0.x-2)}" height="${R.h-4}" fill="${ACC}" opacity="${op}"><title>이 구간을 ${c}번 지나감</title></rect>`;
+  });
+  // 레일 구간 (큐비컬 3/2/3칸)
   for(let r=0;r<B.length-1;r++){
-    const x0 = px(B[r]*PITCH), x1 = px(B[r+1]*PITCH);
-    if(r) h += `<line x1="${x0}" y1="${RY}" x2="${x0}" y2="${RY+RH}" stroke="#35557f" stroke-width="2" stroke-dasharray="5 4"/>`;
-    h += `<text x="${(x0+x1)/2}" y="${RY+RH-6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6b7685">레일 ${r+1}구간 (큐비컬 ${B[r+1]-B[r]}칸)</text>`;
+    const q0 = G.pos(B[r]*PITCH), q1 = G.pos(B[r+1]*PITCH);
+    if(r) h += G.vert ? `<line x1="${R.x}" y1="${q0.y}" x2="${R.x+R.w}" y2="${q0.y}" stroke="#35557f" stroke-width="2" stroke-dasharray="5 4"/>`
+                      : `<line x1="${q0.x}" y1="${R.y}" x2="${q0.x}" y2="${R.y+R.h}" stroke="#35557f" stroke-width="2" stroke-dasharray="5 4"/>`;
+    h += G.vert ? `<text x="${R.x+R.w/2}" y="${(q0.y+q1.y)/2}" text-anchor="middle" font-size="10" font-weight="700" fill="#6b7685" opacity=".85">${r+1}구간</text>`
+                : `<text x="${(q0.x+q1.x)/2}" y="${R.y+R.h-6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6b7685">레일 ${r+1}구간 (큐비컬 ${B[r+1]-B[r]}칸)</text>`;
   }
-  h += `<text x="${MX+10}" y="${RY+15}" font-size="10.5" fill="#6b7685">로봇(SCARA) 레일 — 레일은 ${RAIL_SEG.join('/')}칸으로 나뉘어 있지만 이어져 있어, 로봇 1대가 전 구간을 다닙니다</text>`;
+  if(!G.vert) h += `<text x="${MX+10}" y="${R.y+15}" font-size="10.5" fill="#6b7685">로봇(SCARA) 레일 — 레일은 ${RAIL_SEG.join('/')}칸으로 나뉘어 있지만 이어져 있어, 로봇 1대가 전 구간을 다닙니다</text>`;
   for(const row of ['top','bot']){
-    const y = row==='top' ? TY : BY;
     for(let i=0;i<L.cols;i++){
       const id = L[row][i];
       if(id && i>0 && L[row][i-1]===id) continue;
-      const len = id ? UNITS[id].span : 1, x = MX+i*CW+5, w = len*CW-10;
+      const len = id ? UNITS[id].span : 1, u = G.unit(row, i, len);
       if(!id){
-        h += `<g class="unit" data-row="${row}" data-i="${i}"><rect x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="#fff" stroke="#c5ccd6" stroke-dasharray="5 4"/><text x="${x+w/2}" y="${y+UH/2+4}" text-anchor="middle" font-size="11" fill="#aab2bd">빈 칸</text></g>`;
+        h += `<g class="unit" data-row="${row}" data-i="${i}"><rect x="${u.x}" y="${u.y}" width="${u.w}" height="${u.h}" rx="12" fill="#fff" stroke="#c5ccd6" stroke-dasharray="5 4"/><text x="${u.x+u.w/2}" y="${u.y+u.h/2+4}" text-anchor="middle" font-size="11" fill="#aab2bd">빈 칸</text></g>`;
         continue;
       }
-      const U = UNITS[id], G = GROUP[U.g], n = S.u[id].n, tot = T.u[id].n;
+      const U = UNITS[id], GR = GROUP[U.g], n = S.u[id].n, tot = T.u[id].n;
       const isA = s && s.a===id, isB = s && s.b===id;
-      let stroke=G.stroke, sw=1.8, cls='', lab='', lc='';
+      let stroke=GR.stroke, sw=1.8, cls='', lab='', lc='';
       if(s && s.type==='o' && isA){ stroke=ACC; sw=4.5; cls='pulse'; lab='⚙ 작동 중'; lc=ACC; }
       else if(s && s.type==='m' && isA && isB){ stroke=ACC; sw=4.5; lab='정위치'; lc=ACC; }
       else if(s && s.type==='m' && isB){ stroke=ACC; sw=4.5; lab='② 여기에 놓음'; lc=ACC; }
@@ -745,31 +783,41 @@ function renderLayout(){
       const selected = sel && sel.id===id, ready = !!READY[id];
       const dash = selected ? '7 4' : (ready ? '' : '8 5');
       h += `<g class="unit" data-row="${row}" data-i="${i}" opacity="${tot||editing?1:0.45}">`+
-           `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="${ready?G.fill:'#fff'}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
-      const lines = U.name, ly = y+UH/2 - (lines.length-1)*7 + 2;
-      lines.forEach((t,k)=>{ h += `<text x="${x+w/2}" y="${ly+k*14}" text-anchor="middle" font-size="${k?10.5:12.5}" ${k?'fill="#444"':'font-weight="700"'}>${esc(t)}</text>`; });
-      // 담당 세부 표시
-      h += `<rect x="${x+7}" y="${y+7}" width="40" height="18" rx="5" fill="#fff" stroke="${G.stroke}" stroke-width="1.2"/><text x="${x+27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">${U.g}세부</text>`;
-      // 누적 사용 횟수
-      h += `<rect x="${x+w-47}" y="${y+7}" width="40" height="18" rx="9" fill="${n?INK:'#fff'}" stroke="${INK}" stroke-width="1"/><text x="${x+w-27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="${n?'#fff':INK}">${n}회</text>`;
-      // 장비 준비 완료 / 장비 준비 전
-      { const lw = ready ? 82 : 76;
-        h += `<rect x="${x+7}" y="${y+UH-25}" width="${lw}" height="18" rx="5" fill="${ready?'#e8f3ec':'#fff'}" stroke="${ready?'#0b8043':'#8a94a3'}" stroke-width="1.2" ${ready?'':'stroke-dasharray="4 3"'}/>`+
-             `<text x="${x+7+lw/2}" y="${y+UH-12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ready?'#0b8043':'#6b7685'}">${ready?'장비 준비 완료':'장비 준비 전'}</text>`; }
+           `<rect class="${cls}" x="${u.x}" y="${u.y}" width="${u.w}" height="${u.h}" rx="12" fill="${ready?GR.fill:'#fff'}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
+      const lines = U.name, lsp = G.vert ? 13 : 14;
+      const ly = G.vert ? u.y+34 : u.y+u.h/2-(lines.length-1)*7+2;
+      lines.forEach((t,k)=>{ h += `<text x="${u.x+u.w/2}" y="${ly+k*lsp}" text-anchor="middle" font-size="${k?10.5:12.5}" ${k?'fill="#444"':'font-weight="700"'}>${esc(t)}</text>`; });
+      const lw = ready ? 82 : 76;
+      // 담당 세부 (왼쪽 위)
+      h += `<rect x="${u.x+7}" y="${u.y+7}" width="40" height="18" rx="5" fill="#fff" stroke="${GR.stroke}" stroke-width="1.2"/><text x="${u.x+27}" y="${u.y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">${U.g}세부</text>`;
+      // 사용 횟수 / 장비 준비 상태
+      const cntX = G.vert ? u.x+u.w-47 : u.x+u.w-47, cntY = G.vert ? u.y+u.h-25 : u.y+7;
+      h += `<rect x="${cntX}" y="${cntY}" width="40" height="18" rx="9" fill="${n?INK:'#fff'}" stroke="${INK}" stroke-width="1"/><text x="${cntX+20}" y="${cntY+13}" text-anchor="middle" font-size="11" font-weight="700" fill="${n?'#fff':INK}">${n}회</text>`;
+      const rdX = G.vert ? u.x+u.w-lw-7 : u.x+7, rdY = G.vert ? u.y+7 : u.y+u.h-25;
+      h += `<rect x="${rdX}" y="${rdY}" width="${lw}" height="18" rx="5" fill="${ready?'#e8f3ec':'#fff'}" stroke="${ready?'#0b8043':'#8a94a3'}" stroke-width="1.2" ${ready?'':'stroke-dasharray="4 3"'}/>`+
+           `<text x="${rdX+lw/2}" y="${rdY+13}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ready?'#0b8043':'#6b7685'}">${ready?'장비 준비 완료':'장비 준비 전'}</text>`;
       h += `<title>${esc(U.short)} (${U.g}세부) — ${ready?'장비 준비 완료':'장비 준비 전'} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
-      if(lab){ const bw=100, bx=x+w/2-bw/2, by = row==='top' ? y+UH-8 : y-12;
-        over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${x+w/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`;
-        // 지금 옮기는 소모품 그림을 꺼내는 곳·놓는 곳에 함께 표시합니다
-        if(s && s.type==='m' && s.item) over += `<g transform="translate(${bx-28},${by+1})"><rect x="-2" y="-2" width="28" height="21" rx="4" fill="#fff" stroke="${lc}" stroke-width="1.5"/>${iconMarkup(itemStyle(s.item),1,1,22,16)}</g>`; }
+      if(lab){
+        const bw = 100;
+        const bx = G.vert ? (row==='top' ? u.x+u.w-bw-6 : u.x+6) : u.x+u.w/2-bw/2;
+        const by = G.vert ? u.y+u.h-26 : (row==='top' ? u.y+u.h-8 : u.y-12);
+        over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${bx+bw/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`;
+        // 지금 옮기는 소모품 그림
+        if(s && s.type==='m' && s.item){
+          const ix = G.vert ? bx-30 : bx-28, iy = by+1;
+          over += `<g transform="translate(${ix},${iy})"><rect x="-2" y="-2" width="28" height="21" rx="4" fill="#fff" stroke="${lc}" stroke-width="1.5"/>${iconMarkup(itemStyle(s.item),1,1,22,16)}</g>`;
+        }
+      }
     }
   }
-  // 현재 스텝의 이송 경로 (실선 = 물건을 들고, 점선 = 집으러 가는 길), 색 = 맡은 로봇
+  // 현재 스텝의 이송 경로
   if(s && s.type==='m' && cur>=0){
-    const yy = RY+RH/2;
-    info[cur].legs.forEach((lg,k)=>{
-      const dir = lg.to>lg.from?1:-1, c = RCOL[lg.r];
-      h += `<line x1="${px(lg.from)}" y1="${yy-10}" x2="${px(lg.to)-dir*7}" y2="${yy-10}" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`+
-           `<path d="M${px(lg.to)} ${yy-10}l${-dir*9} -5v10z" fill="${c}"/>`;
+    info[cur].legs.forEach(lg=>{
+      const c = RCOL[lg.r], p0 = G.pos(lg.from), p1 = G.pos(lg.to), dir = lg.to>lg.from?1:-1;
+      if(G.vert) h += `<line x1="${p0.x+16}" y1="${p0.y}" x2="${p1.x+16}" y2="${p1.y-dir*7}" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`+
+                      `<path d="M${p1.x+16} ${p1.y}l-5 ${-dir*9}h10z" fill="${c}"/>`;
+      else       h += `<line x1="${p0.x}" y1="${p0.y-10}" x2="${p1.x-dir*7}" y2="${p1.y-10}" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`+
+                      `<path d="M${p1.x} ${p1.y-10}l${-dir*9} -5v10z" fill="${c}"/>`;
     });
   }
   svg.innerHTML = h + `<g id="scara"></g>` + over;
@@ -779,17 +827,26 @@ function homePos(){ const B = zoneBounds(L); const o=[]; for(let r=0;r<NR;r++) o
 function drawRobots(xs, target, actIdx, loaded){
   if(cur>=0 && steps[cur] && steps[cur].type==='m') CARRY = steps[cur].item; else CARRY = '';
   const g = document.getElementById('scara'); if(!g) return;
-  const y = RY+RH/2; let out = '';
-  xs.forEach((xmm,r)=>{
-    const x = px(xmm), c = RCOL[r], act = r===actIdx;
+  const G = geom(); let out = '';
+  xs.forEach((mm,r)=>{
+    const P = G.pos(mm), c = RCOL[r], act = r===actIdx, show = actIdx<0 || act;
+    const p = show && target && place(target);
     let arm = '';
-    const p = (act || actIdx<0) && target && place(target);
-    if(p && (act || actIdx<0)){ const ty = p.row==='top' ? RY-4 : RY+RH+4;
-      arm = `<line x1="${x}" y1="${y}" x2="${x}" y2="${ty}" stroke="${c}" stroke-width="6" stroke-linecap="round"/><circle cx="${x}" cy="${ty}" r="5" fill="#ffd54f" stroke="${c}"/>`; }
-    out += `<g opacity="${actIdx<0||act?1:.55}"><rect x="${x-26}" y="${y-13}" width="52" height="26" rx="5" fill="#59636f"/>${arm}`+
-      `<circle cx="${x}" cy="${y}" r="15" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+3.5}" text-anchor="middle" font-size="8.5" fill="#fff" font-weight="700">로봇</text>`+
-      (act && loaded && CARRY ? `<g transform="translate(${x+15},${y-26})">${iconMarkup(itemStyle(CARRY),0,0,24,17)}</g>` : '')+
-      `<text x="${x}" y="${y+29}" text-anchor="middle" font-size="10" font-weight="700" fill="${c}" stroke="#f3f4f6" stroke-width="3" paint-order="stroke">${Math.round(xmm)} mm</text></g>`;
+    if(p){
+      if(G.vert){ const tx = p.row==='top' ? G.rail.x-4 : G.rail.x+G.rail.w+4;
+        arm = `<line x1="${P.x}" y1="${P.y}" x2="${tx}" y2="${P.y}" stroke="${c}" stroke-width="6" stroke-linecap="round"/><circle cx="${tx}" cy="${P.y}" r="5" fill="#ffd54f" stroke="${c}"/>`; }
+      else { const ty = p.row==='top' ? G.rail.y-4 : G.rail.y+G.rail.h+4;
+        arm = `<line x1="${P.x}" y1="${P.y}" x2="${P.x}" y2="${ty}" stroke="${c}" stroke-width="6" stroke-linecap="round"/><circle cx="${P.x}" cy="${ty}" r="5" fill="#ffd54f" stroke="${c}"/>`; }
+    }
+    const body = G.vert ? `<rect x="${P.x-13}" y="${P.y-26}" width="26" height="52" rx="5" fill="#59636f"/>`
+                        : `<rect x="${P.x-26}" y="${P.y-13}" width="52" height="26" rx="5" fill="#59636f"/>`;
+    const lbl = G.vert ? `<text x="${P.x+22}" y="${P.y+28}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${c}" stroke="#f3f4f6" stroke-width="3" paint-order="stroke">${Math.round(mm)}</text>`
+                       : `<text x="${P.x}" y="${P.y+29}" text-anchor="middle" font-size="10" font-weight="700" fill="${c}" stroke="#f3f4f6" stroke-width="3" paint-order="stroke">${Math.round(mm)} mm</text>`;
+    const carry = act && loaded && CARRY
+      ? `<g transform="translate(${G.vert?P.x+16:P.x+15},${G.vert?P.y-8:P.y-26})">${iconMarkup(itemStyle(CARRY),0,0,24,17)}</g>` : '';
+    out += `<g opacity="${show?1:.55}">${body}${arm}`+
+      `<circle cx="${P.x}" cy="${P.y}" r="15" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${P.x}" y="${P.y+3.5}" text-anchor="middle" font-size="8.5" fill="#fff" font-weight="700">로봇</text>`+
+      `${carry}${lbl}</g>`;
   });
   g.innerHTML = out;
 }
@@ -1026,6 +1083,11 @@ function renderChips(){
   $('wfChips').innerHTML = Object.keys(WF).map(k=>`<span class="chip ${wfOn.has(+k)?'on':''}" data-k="${k}" title="${WF[k]}">${k}. ${WF[k]}</span>`).join('');
 }
 $('wfChips').addEventListener('click', e=>{ const c=e.target.closest('.chip'); if(!c) return; const k=+c.dataset.k; wfOn.has(k) ? wfOn.delete(k) : wfOn.add(k); resetProtocol(); });
+let rzTimer = 0;
+window.addEventListener('resize', ()=>{
+  clearTimeout(rzTimer);
+  rzTimer = setTimeout(()=>{ if(wantVert() !== VERT) renderAll(false); }, 150);
+});
 function resetProtocol(){ setPlaying(false); cancelAnimationFrame(animId); cur=-1; renderChips(); build(); renderSteps(); renderAll(false); }
 
 resetProtocol(); refreshEdit();
