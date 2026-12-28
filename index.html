@@ -219,8 +219,7 @@
           <span class="sep"></span>
           <span><i style="background:#1d2430"></i>① 로봇이 꺼내는 곳</span>
           <span><i style="background:#e8710a"></i>② 로봇이 놓는 곳 / 작동 중인 장비</span>
-          <span><i style="background:rgba(232,113,10,.35)"></i>레일의 주황 = 자주 지나간 구간</span>
-          <span>흐린 장비 = 이 경로에서 안 씀</span>
+            <span>흐린 장비 = 이 경로에서 안 씀</span>
           <span>레일 점선 = 레일 구간 경계 (3/2/3칸, 로봇은 전 구간 이동)</span>
         </div>
       </details>
@@ -745,7 +744,7 @@ function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;',
 function spPill(k){ const G=GROUP[UNITS[k].g]; return `<span class="sp" style="background:${G.fill};border-color:${G.stroke}">${UNITS[k].g}세부</span>`; }
 const RCOL = ['#1d2430','#2e5fa3','#7b3fa0'];
 /* 좁은 화면에서는 레일을 세로로 세우고 장비를 좌우에 둡니다 (폰 세로 화면용) */
-const VC = {CH:130, MY:14, UW:120, RW:66, GAP:16, PAD:12};  // 1모듈 = 120×120 정사각형
+const VC = {CH:150, MY:14, UW:120, RW:66, GAP:16, PAD:12};  // 1모듈 = 120×120 정사각형
 let VERT = false;
 function wantVert(){ return true; }  // 레일·장비를 항상 세로로 둡니다 (글자는 가로 그대로)
 function geom(){
@@ -757,7 +756,7 @@ function geom(){
   const LX = VC.PAD, RAILX = LX+VC.UW+VC.GAP, RX = RAILX+VC.RW+VC.GAP;
   return {vert:true, W: RX+VC.UW+VC.PAD, H: VC.MY*2+n*VC.CH, per: VC.CH, railx:RAILX,
     rail:{x:RAILX, y:VC.MY, w:VC.RW, h:n*VC.CH},
-    unit:(row,i,len)=>({x: row==='top'?LX:RX, y:VC.MY+i*VC.CH+5, w:VC.UW, h:len*VC.CH-10}),
+    unit:(row,i,len)=>({x: row==='top'?LX:RX, y:VC.MY+i*VC.CH+5, w:VC.UW, h:len*VC.CH-30}),
     pos:mm=>({x:RAILX+VC.RW/2, y:VC.MY+mm*VC.CH/PITCH})};
 }
 function renderLayout(){
@@ -770,13 +769,6 @@ function renderLayout(){
   const S = stats(cur), T = stats(steps.length-1), maxBin = Math.max(1,...T.bins), s = steps[cur];
   const B = railBounds(L), R = G.rail;
   let h = `<rect x="${R.x}" y="${R.y}" width="${R.w}" height="${R.h}" rx="10" fill="#f3f4f6" stroke="#35557f" stroke-width="2"/>`, over = '';
-  // 자주 지나간 구간
-  S.bins.forEach((c,b)=>{
-    if(!c) return;
-    const p0 = G.pos(b*500), p1 = G.pos((b+1)*500), op = 0.06+0.34*c/maxBin;
-    h += G.vert ? `<rect x="${R.x+2}" y="${p0.y}" width="${R.w-4}" height="${Math.max(1,p1.y-p0.y)}" fill="${ACC}" opacity="${op}"><title>이 구간을 ${c}번 지나감</title></rect>`
-                : `<rect x="${p0.x+1}" y="${R.y+2}" width="${Math.max(1,p1.x-p0.x-2)}" height="${R.h-4}" fill="${ACC}" opacity="${op}"><title>이 구간을 ${c}번 지나감</title></rect>`;
-  });
   // 레일 구간 (큐비컬 3/2/3칸)
   for(let r=0;r<B.length-1;r++){
     const q0 = G.pos(B[r]*PITCH), q1 = G.pos(B[r+1]*PITCH);
@@ -830,13 +822,14 @@ function renderLayout(){
       const stT = rs==='full' ? '장비 준비 완료' : rs==='part' ? '일부 요소만 준비 완료' : '장비 준비 전';
       h += `<title>${esc(U.short)} — ${stT} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
       if(lab){
-        const bw = G.vert ? 82 : 100;
-        const bx = G.vert ? u.x+u.w-bw-5 : u.x+u.w/2-bw/2;
-        const by = G.vert ? u.y+u.h-25 : (row==='top' ? u.y+u.h-8 : u.y-12);
+        const withIcon = !!(s && s.type==='m' && s.item);
+        const bw = G.vert ? (withIcon ? 84 : 92) : 100;
+        const bx = G.vert ? (withIcon ? u.x+34 : u.x+(u.w-bw)/2) : u.x+u.w/2-bw/2;
+        const by = G.vert ? u.y+u.h+4 : (row==='top' ? u.y+u.h-8 : u.y-12);
         over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${bx+bw/2}" y="${by+14}" text-anchor="middle" font-size="${G.vert?10:11}" fill="#fff" font-weight="700">${lab}</text>`;
         // 지금 옮기는 소모품 그림 (칸 안에 둡니다)
-        if(s && s.type==='m' && s.item){
-          const ix = G.vert ? u.x+6 : bx-28, iy = by+1;
+        if(withIcon){
+          const ix = G.vert ? u.x+4 : bx-28, iy = by+1;
           over += `<g transform="translate(${ix},${iy})"><rect x="-2" y="-2" width="28" height="21" rx="4" fill="#fff" stroke="${lc}" stroke-width="1.5"/>${iconMarkup(itemStyle(s.item),1,1,22,16)}</g>`;
         }
       }
