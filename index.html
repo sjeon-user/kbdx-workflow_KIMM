@@ -186,16 +186,12 @@
         <span><i style="background:#0b8043"></i>실물 준비 완료 (색이 채워진 칸)</span>
         <span><i style="background:#fff;border:1.5px dashed #8a94a3"></i>준비 전 (점선 + 빗금)</span>
         <span class="sep"></span>
-        <span><b>로봇</b></span>
-        <span><i style="background:#1d2430"></i>로봇 1</span>
-        <span><i style="background:#2e5fa3"></i>로봇 2</span>
-        <span><i style="background:#7b3fa0"></i>로봇 3</span>
-        <span>흰 동그라미 = 로봇끼리 넘겨주는 지점</span>
+        <span>레일 점선 = 레일 구간 경계 (3/3/2칸, 로봇은 전 구간 이동)</span>
       </div>
       <div class="kpis">
         <div class="kpi"><b id="kMoves">0</b><span>로봇이 옮긴 횟수</span></div>
-        <div class="kpi"><b id="kTime">0</b><span>여기까지 걸린 시간 (로봇 3대 병렬)</span></div>
-        <div class="kpi"><b id="kHand">0</b><span>로봇끼리 넘겨준 횟수</span></div>
+        <div class="kpi"><b id="kTime">0</b><span>여기까지 걸린 시간</span></div>
+        <div class="kpi"><b id="kEmpty">0</b><span>집으러 간 거리 (m)</span></div>
         <div class="kpi"><b id="kDist">0</b><span>로봇 총 이동 거리 (m)</span></div>
         <div class="kpi"><b id="kLoad">0</b><span>물건을 들고 이동 (m)</span></div>
       </div>
@@ -237,7 +233,8 @@ const UNITS = {
   MIC:  {name:['Microscope','Barcode'], short:'Microscope/Barcode', g:5, span:1, c:'#bdbdbd'}
 };
 const PITCH = 1000; // mm, 큐비컬 1칸
-const NR = 3;       // SCARA 로봇 대수 (레일 분담)
+const NR = 1;       // SCARA 로봇 대수 — 1대가 이어 붙인 레일 전체를 다닙니다
+const RAIL_SEG = [3,3,2]; // 레일을 이룬 구간별 큐비컬 수 (3/3/2)
 const VROB = 500;   // mm/s 레일 이동 속도 (가정)
 const T_PICK = 4, T_PLACE = 4; // s, 집고 놓는 데 걸리는 시간 (가정)
 
@@ -252,8 +249,8 @@ const CASES = [
    cols:8, top:['PEX','PEX','FER','CPK','CPK','CEN','SEAL','MIC'], bot:['LH8','LH96','HOTEL','STO','CAP','PCR','INC','MPR']},
   {key:'D', name:'D. 이송 빈도 기반 (왕복 최소화)', note:'서로 자주 오가는 짝(시약↔캡·핸들러, 씰러↔인큐베이터)을 붙인 배치',
    cols:8, top:['CEN','CAP','LH8','LH96','SEAL','INC','CPK','CPK'], bot:['MIC','STO','HOTEL','FER','PCR','MPR','PEX','PEX']},
-  {key:'E', name:'E. 로봇 존 균형', note:'로봇 3대의 존마다 작업량이 고르게 나뉘도록 배치 — 핸드오프를 줄이는 것이 목표',
-   cols:9, top:['STO','CAP','LH8','CEN','SEAL','LH96','INC','CPK','CPK'], bot:['MIC','HOTEL','PCR','MPR','FER','PEX','PEX',null,null]}
+  {key:'E', name:'E. 동선 양 끝 최소화', note:'한 대가 레일 전체를 다니므로, 자주 쓰는 장비를 가운데에 모아 끝까지 가는 일을 줄인 배치',
+   cols:8, top:['STO','CAP','LH8','CEN','SEAL','LH96','INC','MIC'], bot:['HOTEL','PCR','MPR','FER','PEX','PEX','CPK','CPK']}
 ];
 const DEFAULT_LAYOUT = {cols:CASES[0].cols, top:CASES[0].top.slice(), bot:CASES[0].bot.slice(), park:[]};
 const HOME = 'HOTEL';
@@ -457,7 +454,14 @@ function placeIn(Lx, id){
 }
 function place(id){ return placeIn(L, id); }
 function xOf(id){ const p = place(id); return p ? p.x : null; }
-// 레일을 로봇 대수만큼 나눈 경계 (칸 번호)
+// 이어 붙인 레일의 구간 경계 (칸 번호) — 표시용이며 로봇의 이동을 막지 않습니다
+function railBounds(Lx){
+  const B=[0]; let acc=0;
+  for(const n of RAIL_SEG){ acc=Math.min(Lx.cols, acc+n); if(acc>B[B.length-1]) B.push(acc); }
+  if(B[B.length-1] < Lx.cols) B.push(Lx.cols);
+  return B;
+}
+// 로봇이 맡는 구간 경계 (로봇 1대이므로 레일 전체가 한 구간)
 function zoneBounds(Lx){
   const B = [0];
   for(let r=1;r<NR;r++) B.push(Math.round(Lx.cols*r/NR));
@@ -467,7 +471,7 @@ function zoneOf(B, x){
   for(let r=0;r<NR;r++) if(x < B[r+1]*PITCH || r===NR-1) return r;
   return NR-1;
 }
-// 출발~도착이 다른 존이면 경계에서 로봇끼리 넘겨줍니다 (핸드오프)
+// 로봇이 1대이므로 이송 한 건은 구간 하나로 끝납니다 (로봇을 늘리면 경계에서 넘겨주도록 동작)
 function legsFor(B, xa, xb){
   const za = zoneOf(B,xa), zb = zoneOf(B,xb);
   if(za===zb) return [{r:za, from:xa, to:xb}];
@@ -586,16 +590,16 @@ function renderLayout(){
   svg.setAttribute('viewBox',`0 0 ${W} ${SVGH}`);
   svg.classList.toggle('edit', editing);
   const S = stats(cur), T = stats(steps.length-1), maxBin = Math.max(1,...T.bins), s = steps[cur];
-  const B = zoneBounds(L);
+  const B = railBounds(L);
   let h = `<rect x="${MX}" y="${RY}" width="${L.cols*CW}" height="${RH}" rx="10" fill="#f3f4f6" stroke="#35557f" stroke-width="2"/>`, over = '';
   S.bins.forEach((c,b)=>{ if(c) h += `<rect x="${px(b*500)+1}" y="${RY+2}" width="${CW/2-2}" height="${RH-4}" fill="${ACC}" opacity="${0.06+0.34*c/maxBin}"><title>이 구간을 ${c}번 지나감</title></rect>`; });
-  // 로봇 3대의 담당 구간 (존)
-  for(let r=0;r<NR;r++){
+  // 이어 붙인 레일의 구간 (큐비컬 3/3/2) — 로봇 1대가 전 구간을 다닙니다
+  for(let r=0;r<B.length-1;r++){
     const x0 = px(B[r]*PITCH), x1 = px(B[r+1]*PITCH);
     if(r) h += `<line x1="${x0}" y1="${RY}" x2="${x0}" y2="${RY+RH}" stroke="#35557f" stroke-width="2" stroke-dasharray="5 4"/>`;
-    h += `<text x="${(x0+x1)/2}" y="${RY+RH-6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${RCOL[r]}" opacity=".8">로봇 ${r+1} 담당 구간</text>`;
+    h += `<text x="${(x0+x1)/2}" y="${RY+RH-6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6b7685">레일 ${r+1}구간 (큐비컬 ${B[r+1]-B[r]}칸)</text>`;
   }
-  h += `<text x="${MX+10}" y="${RY+15}" font-size="10.5" fill="#6b7685">로봇(SCARA) 레일 — 3대가 구간을 나눠 맡고, 구간을 넘는 이송은 경계에서 넘겨줍니다</text>`;
+  h += `<text x="${MX+10}" y="${RY+15}" font-size="10.5" fill="#6b7685">로봇(SCARA) 레일 — 레일은 ${RAIL_SEG.join('/')}칸으로 나뉘어 있지만 이어져 있어, 로봇 1대가 전 구간을 다닙니다</text>`;
   for(const row of ['top','bot']){
     const y = row==='top' ? TY : BY;
     for(let i=0;i<L.cols;i++){
@@ -639,7 +643,6 @@ function renderLayout(){
       const dir = lg.to>lg.from?1:-1, c = RCOL[lg.r];
       h += `<line x1="${px(lg.from)}" y1="${yy-10}" x2="${px(lg.to)-dir*7}" y2="${yy-10}" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`+
            `<path d="M${px(lg.to)} ${yy-10}l${-dir*9} -5v10z" fill="${c}"/>`;
-      if(k) h += `<circle cx="${px(lg.from)}" cy="${yy-10}" r="6" fill="#fff" stroke="${c}" stroke-width="2.5"><title>로봇끼리 넘겨주는 지점</title></circle>`;
     });
   }
   svg.innerHTML = `<defs><pattern id="hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><line x1="0" y1="0" x2="0" y2="7" stroke="#c5ccd6" stroke-width="3"/></pattern></defs>` + h + `<g id="scara"></g>` + over;
@@ -656,7 +659,7 @@ function drawRobots(xs, target, actIdx, loaded){
     if(p && (act || actIdx<0)){ const ty = p.row==='top' ? RY-4 : RY+RH+4;
       arm = `<line x1="${x}" y1="${y}" x2="${x}" y2="${ty}" stroke="${c}" stroke-width="6" stroke-linecap="round"/><circle cx="${x}" cy="${ty}" r="5" fill="#ffd54f" stroke="${c}"/>`; }
     out += `<g opacity="${actIdx<0||act?1:.55}"><rect x="${x-26}" y="${y-13}" width="52" height="26" rx="5" fill="#59636f"/>${arm}`+
-      `<circle cx="${x}" cy="${y}" r="15" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+3.5}" text-anchor="middle" font-size="9.5" fill="#fff" font-weight="700">R${r+1}</text>`+
+      `<circle cx="${x}" cy="${y}" r="15" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+3.5}" text-anchor="middle" font-size="8.5" fill="#fff" font-weight="700">로봇</text>`+
       (act && loaded ? `<rect x="${x+17}" y="${y-22}" width="20" height="13" rx="2" fill="#ffd54f" stroke="${c}"/>` : '')+
       `<text x="${x}" y="${y+29}" text-anchor="middle" font-size="10" font-weight="700" fill="${c}" stroke="#f3f4f6" stroke-width="3" paint-order="stroke">${Math.round(xmm)} mm</text></g>`;
   });
@@ -677,22 +680,22 @@ function renderNow(){
   else{
     const o = info[cur];
     const head = `<div class="meta"><b>스텝 ${s.id}</b> · ${s.wf}. ${WF[s.wf]} › ${UO[s.uo]}${s.inf?' <span class="tag inf">문서에 없어 보완한 스텝</span>':''}</div>`;
-    const who = o.robots.length ? o.robots.map(r=>`<span class="rb" style="background:${RCOL[r]}">로봇 ${r+1}</span>`).join(' → ') : '';
+    const who = '🤖 로봇이';
     const tline = `<div class="meta">시작 ${fmtT(o.start)} · 끝 ${fmtT(o.end)} (이 스텝 ${fmtT(o.dur)}) — 공정 시작 시점부터 잰 시각</div>`;
     if(s.type==='m' && s.a===s.b)
-      el.innerHTML = head + `<div class="big">${who} 이 <u>${esc(s.item)}</u>을(를) <span class="pB">${UNITS[s.a].short}</span> 안에서 정위치에 놓습니다</div><div class="meta">${esc(s.text)}</div>` + tline;
+      el.innerHTML = head + `<div class="big">${who} <u>${esc(s.item)}</u>을(를) <span class="pB">${UNITS[s.a].short}</span> 안에서 정위치에 놓습니다</div><div class="meta">${esc(s.text)}</div>` + tline;
     else if(s.type==='m')
       el.innerHTML = head + `<div class="big">${who} 옮깁니다: <span class="pA">① ${UNITS[s.a].short}</span> → <span class="pB">② ${UNITS[s.b].short}</span></div>`+
         `<div class="meta">옮기는 물건: <b>${esc(s.item)}</b> · ${esc(s.text)}</div>`+
-        `<div class="meta">${o.legs.length>1?`담당 구간이 달라 <b>${o.legs.length-1}번 넘겨줍니다</b>. `:''}집으러 가는 거리 ${(o.legs.reduce((a,l)=>a+l.app,0)/1000).toFixed(1)} m · 들고 이동 ${(o.legs.reduce((a,l)=>a+l.car,0)/1000).toFixed(1)} m</div>` + tline;
+        `<div class="meta">집으러 가는 거리 ${(o.legs.reduce((a,l)=>a+l.app,0)/1000).toFixed(1)} m · 들고 이동 ${(o.legs.reduce((a,l)=>a+l.car,0)/1000).toFixed(1)} m</div>` + tline;
     else
-      el.innerHTML = head + `<div class="big">⚙ <span class="pB">${UNITS[s.a].short}</span> 장비가 작동합니다</div><div class="meta">${esc(s.text)} · 이 동안 로봇 3대는 다른 스텝을 진행할 수 있습니다</div>` + tline;
+      el.innerHTML = head + `<div class="big">⚙ <span class="pB">${UNITS[s.a].short}</span> 장비가 작동합니다</div><div class="meta">${esc(s.text)} · 이 동안 로봇은 다른 스텝을 진행할 수 있습니다</div>` + tline;
   }
   const S = stats(cur);
   document.getElementById('kDist').textContent = ((S.empty+S.load)/1000).toFixed(1);
   document.getElementById('kLoad').textContent = (S.load/1000).toFixed(1);
   document.getElementById('kTime').textContent = fmtT(S.span);
-  document.getElementById('kHand').textContent = S.hand;
+  document.getElementById('kEmpty').textContent = (S.empty/1000).toFixed(1);
   document.getElementById('kMoves').textContent = S.moves;
   document.getElementById('pos').textContent = `스텝 ${cur+1} / ${steps.length}`;
   renderStages();
@@ -734,21 +737,20 @@ function renderTab(){
     const work = r => r.rob.reduce((a,x)=>a+x.busy,0);           // 로봇이 실제로 일한 시간 합계
     const bestW = Math.min(...runs.map(o=>work(o.r)));
     const bestM = Math.min(...runs.map(o=>o.r.makespan));
-    h += `<div class="hint" style="margin:0 0 8px">같은 프로토콜(스텝 ${steps.length}개)을 배치 case마다 <b>로봇 3대</b>로 돌린 결과입니다. 총 소요 시간은 <b>배양·PCR 같은 장비 동작 시간이 대부분</b>이라 배치를 바꿔도 거의 그대로입니다. 배치의 좋고 나쁨은 <b>로봇 작업 시간 합계</b>와 <b>넘겨준 횟수</b>로 보세요 (🏆 = 가장 적음).</div>`;
+    h += `<div class="hint" style="margin:0 0 8px">같은 프로토콜(스텝 ${steps.length}개)을 배치 case마다 <b>스카라 1대</b>로 돌린 결과입니다. 총 소요 시간은 <b>배양·PCR 같은 장비 동작 시간이 대부분</b>이라 배치를 바꿔도 거의 그대로입니다. 배치의 좋고 나쁨은 <b>로봇 작업 시간</b>과 <b>이동 거리</b>로 보세요 (🏆 = 가장 적음).</div>`;
     const row = (name, note, r, mark) => {
       const w = work(r);
       return `<tr style="${mark?'background:#fff3e6':''}"><td class="l">${mark?'▶ ':''}${name}${note?`<br><small style="color:#6b7685">${note}</small>`:''}</td>`+
         `<td><b>${fmtT(w)}</b>${w===bestW?' 🏆':''}</td><td>${(w/bestW*100).toFixed(0)}%</td>`+
-        `<td>${r.handoffs}</td><td>${(r.distLoad/1000).toFixed(1)}</td><td>${(r.distEmpty/1000).toFixed(1)}</td>`+
-        `<td class="l">${r.rob.map((rb,i)=>`<span class="rb" style="background:${RCOL[i]}">R${i+1} ${fmtT(rb.busy)}</span>`).join(' ')}</td>`+
+        `<td>${(r.distLoad/1000).toFixed(1)}</td><td>${(r.distEmpty/1000).toFixed(1)}</td><td>${((r.distLoad+r.distEmpty)/1000).toFixed(1)}</td>`+
         `<td>${fmtT(r.makespan)}${r.makespan===bestM?' 🏆':''}</td></tr>`;
     };
-    h += `<div style="overflow:auto"><table><tr><th class="l">배치 case</th><th>로봇 작업 시간 합계</th><th>기준 대비</th><th>넘겨준 횟수</th><th>들고 이동(m)</th><th>집으러 이동(m)</th><th class="l">로봇별 가동 시간 (고를수록 좋음)</th><th>총 소요 시간<br><small style="font-weight:400">(배양 포함)</small></th></tr>`;
+    h += `<div style="overflow:auto"><table><tr><th class="l">배치 case</th><th>로봇 작업 시간 합계</th><th>기준 대비</th><th>들고 이동(m)</th><th>집으러 이동(m)</th><th>이동 거리 합(m)</th><th>총 소요 시간<br><small style="font-weight:400">(배양 포함)</small></th></tr>`;
     for(const {c,r} of runs) h += row(c.name, c.note, r, c.key===caseKey);
     const edited = JSON.stringify([L.cols,L.top,L.bot]) !== JSON.stringify([caseOf(caseKey).cols, caseOf(caseKey).top, caseOf(caseKey).bot]);
     if(edited) h += row('지금 화면의 배치 (직접 편집함)', '', cur2, true);
     h += `</table></div>`;
-    h += `<div class="hint" style="margin-top:10px">이송 횟수는 어느 배치에서나 ${cur2.moves}회로 같습니다. 배치가 바꾸는 것은 <b>이동 거리·넘겨주는 횟수·로봇 간 일감 쏠림</b>입니다.<br><b>계산에 쓴 가정</b> — 레일 속도 ${VROB} mm/s, 집고 놓는 데 각 ${T_PICK}초, 큐비컬 한 칸 ${PITCH} mm, 장비 동작 시간은 스텝 설명에 적힌 값(overnight은 16시간, 시간이 적혀 있지 않으면 ${OP_DEFAULT}초). 로봇은 레일을 ${NR}등분해 맡고, 담당 구간을 넘는 이송은 경계에서 넘겨줍니다. 서로 다른 장비를 쓰는 스텝은 겹쳐서 진행합니다.</div>`;
+    h += `<div class="hint" style="margin-top:10px">이송 횟수는 어느 배치에서나 ${cur2.moves}회로 같습니다. 배치가 바꾸는 것은 <b>로봇이 오가는 거리와 그에 쓰는 시간</b>입니다.<br><b>계산에 쓴 가정</b> — 레일 속도 ${VROB} mm/s, 집고 놓는 데 각 ${T_PICK}초, 큐비컬 한 칸 ${PITCH} mm, 장비 동작 시간은 스텝 설명에 적힌 값(overnight은 16시간, 시간이 적혀 있지 않으면 ${OP_DEFAULT}초). 스카라 1대가 이어 붙인 레일(큐비컬 ${RAIL_SEG.join('/')}칸) 전체를 다닙니다. 서로 다른 장비를 쓰는 스텝이라도 로봇이 하나뿐이라 이송은 차례로 처리되고, 장비 동작 시간끼리는 겹쳐서 진행합니다.</div>`;
   }
   el.innerHTML = h;
 }
