@@ -832,14 +832,7 @@ function drawRobots(xs, target, actIdx, loaded){
   const G = geom(); let out = '';
   xs.forEach((mm,r)=>{
     const P = G.pos(mm), c = RCOL[r], act = r===actIdx, show = actIdx<0 || act;
-    const p = show && target && place(target);
-    let arm = '';
-    if(p){
-      if(G.vert){ const tx = p.row==='top' ? G.rail.x-4 : G.rail.x+G.rail.w+4;
-        arm = `<line x1="${P.x}" y1="${P.y}" x2="${tx}" y2="${P.y}" stroke="${c}" stroke-width="6" stroke-linecap="round"/>`; }
-      else { const ty = p.row==='top' ? G.rail.y-4 : G.rail.y+G.rail.h+4;
-        arm = `<line x1="${P.x}" y1="${P.y}" x2="${P.x}" y2="${ty}" stroke="${c}" stroke-width="6" stroke-linecap="round"/>`; }
-    }
+    const arm = '';   // 팔 표시는 쓰지 않습니다 (소모품 그림과 이송 화살표로 충분)
     const body = G.vert ? `<rect x="${P.x-13}" y="${P.y-26}" width="26" height="52" rx="5" fill="#59636f"/>`
                         : `<rect x="${P.x-26}" y="${P.y-13}" width="52" height="26" rx="5" fill="#59636f"/>`;
     const lbl = G.vert ? ''
