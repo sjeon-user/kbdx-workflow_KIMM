@@ -305,7 +305,7 @@ Object.keys(UNITS).forEach(k=>{
   if(U.parts) U.parts.forEach(pt=>{ READY_DEFAULT[pt.key] = (pt.g===5 || pt.g===3) ? 1 : 0; });
   else READY_DEFAULT[k] = (U.g===5 || U.g===3) ? 1 : 0;
 });
-READY_DEFAULT.INC2 = 0;   // 별도 Incubator (5세부) — 실물 준비 전
+READY_DEFAULT.INC2 = 1;   // 별도 Incubator (5세부) — 실물 준비 완료
 // 칸 하나의 준비 상태: 'full' | 'part' | 'none'
 function readyState(id){
   const U = UNITS[id];
