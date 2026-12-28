@@ -191,6 +191,7 @@
         <span><i style="background:#e8710a"></i>주황 = 지금 쓰는 장비</span>
         <span><i style="background:#1d2430;border-radius:6px;width:22px"></i>검은 숫자 = 사용 횟수</span>
       </div>
+      <div class="legend" id="itemLegend"></div>
       <details id="legendMore"><summary>표시 더 보기 (담당 세부 색, 레일 표시)</summary>
         <div class="legend">
           <span><b>담당 세부</b></span>
@@ -455,6 +456,7 @@ let SIM = null;      // 현재 배치의 시뮬레이션 결과
 let CASE_RUNS = [];  // 배치 case별 시뮬레이션 결과 (카드·비교표에서 함께 씁니다)
 let cur = -1;        // 현재 스텝 인덱스 (-1 = 시작 전)
 let playing = false, animId = 0, editing = false, readyMode = false, sel = null, tab = 'bar';
+let CARRY = '';      // 지금 로봇이 들고 있는 소모품 이름
 
 function loadLayout(){
   try{ const s = JSON.parse(localStorage.getItem('kbdx-layout-v4')); if(s && s.top && s.bot) return s; }catch(e){}
@@ -590,6 +592,14 @@ function renderReadySum(used){
     (no.length ? ` · 장비 준비 전 ${no.length}대: ${no.map(u=>UNITS[u].short).join(', ')}` : '')+
     (inPath.length ? ` <span style="color:#6b7685">(이 중 ${inPath.length}대는 지금 경로에서 사용 — 시뮬레이션에는 그대로 포함됩니다)</span>` : '');
 }
+// 옮기는 소모품 범례 — 지금 경로에 나오는 것만 보여 줍니다
+function renderItemLegend(){
+  const seen = new Map();
+  steps.forEach(s=>{ if(s.type==='m' && s.item){ const st = itemStyle(s.item); if(!seen.has(st.nm)) seen.set(st.nm, {st, n:0}); seen.get(st.nm).n++; } });
+  const parts = [...seen.entries()].sort((a,b)=>b[1].n-a[1].n)
+    .map(([nm,{st,n}])=>`<span>${itemIcon(nm,22,16)} ${esc(nm)} <span style="color:#9aa3af">${n}회</span></span>`).join('');
+  document.getElementById('itemLegend').innerHTML = `<span><b>옮기는 소모품</b></span>` + parts;
+}
 // 배치 case 카드
 function workOf(r){ return r.rob.reduce((a,x)=>a+x.busy,0); }
 function renderCards(){
@@ -633,6 +643,57 @@ function stats(upto){
 /* ===================== 배치도 렌더 ===================== */
 const CW=132, MX=16, UH=92, TY=12, RY=TY+UH+18, RH=64, BY=RY+RH+18, SVGH=BY+UH+12, INK='#1d2430', ACC='#e8710a';
 const px = mm => MX + mm*CW/PITCH;
+/* ===================== 옮기는 소모품 그림 ===================== */
+const ITEM_RULES = [
+  [/competent cell/i, {sh:'tube', c:'#d81b60', nm:'competent cell 튜브'}],
+  [/SOC/i,            {sh:'tube', c:'#7cb342', nm:'SOC medium 튜브'}],
+  [/발효용/i,          {sh:'tube', c:'#e8710a', nm:'발효용 배지 튜브'}],
+  [/액체배지/i,        {sh:'tube', c:'#0b8043', nm:'액체배지 튜브'}],
+  [/plasmid prep/i,   {sh:'tube', c:'#8e24aa', nm:'plasmid prep 시약'}],
+  [/PCR.*(튜브|시약)/i,{sh:'tube', c:'#00acc1', nm:'PCR 시약 튜브'}],
+  [/튜브|시약/,        {sh:'tube', c:'#e8b10a', nm:'시약 튜브'}],
+  [/agar/i,           {sh:'dish', c:'#8ab648', nm:'agar plate (고체배지)'}],
+  [/deep well/i,      {sh:'plate',c:'#1a73e8', rows:3, deep:true, nm:'deep well plate'}],
+  [/6 well/i,         {sh:'plate',c:'#e8710a', rows:2, big:true,  nm:'6 well plate'}],
+  [/one-well/i,       {sh:'plate',c:'#9aa3af', rows:1, nm:'one-well plate'}],
+  [/PCR/i,            {sh:'plate',c:'#00acc1', rows:3, nm:'PCR plate'}],
+  [/96 well/i,        {sh:'plate',c:'#1a73e8', rows:3, nm:'96 well plate'}],
+  [/v-bottom/i,       {sh:'plate',c:'#8e24aa', rows:3, v:true, nm:'v-bottom plate'}],
+  [/추출/,            {sh:'plate',c:'#546e7a', rows:3, nm:'추출 plate'}]
+];
+const ITEM_FALLBACK = {sh:'plate', c:'#9aa3af', rows:2, nm:'plate'};
+function itemStyle(item){
+  for(const [re, st] of ITEM_RULES) if(re.test(item)) return st;
+  return ITEM_FALLBACK;
+}
+// 아이콘 도형 (지도 위에도, 글 안에도 같은 그림을 씁니다)
+function iconMarkup(st, x, y, w, h){
+  const c = st.c;
+  if(st.sh === 'tube'){
+    const tw = w*0.42, tx = x + (w-tw)/2;
+    return `<rect x="${tx}" y="${y+h*0.18}" width="${tw}" height="${h*0.72}" rx="${tw/2.2}" fill="#fff" stroke="${c}" stroke-width="1.6"/>`+
+           `<rect x="${tx-w*0.07}" y="${y}" width="${tw+w*0.14}" height="${h*0.22}" rx="2" fill="${c}"/>`+
+           `<rect x="${tx+1.4}" y="${y+h*0.58}" width="${tw-2.8}" height="${h*0.3}" rx="${tw/3}" fill="${c}" opacity=".55"/>`;
+  }
+  if(st.sh === 'dish'){
+    const r = Math.min(w,h)/2 - 1, cx = x+w/2, cy = y+h/2;
+    return `<ellipse cx="${cx}" cy="${cy}" rx="${r*1.25}" ry="${r}" fill="#fff" stroke="${c}" stroke-width="1.8"/>`+
+           `<ellipse cx="${cx}" cy="${cy}" rx="${r*0.78}" ry="${r*0.6}" fill="${c}" opacity=".3"/>`;
+  }
+  const rows = st.rows || 3, cols = st.big ? 3 : rows+2;
+  let g = `<rect x="${x}" y="${y+h*0.12}" width="${w}" height="${h*0.8}" rx="2.5" fill="#fff" stroke="${c}" stroke-width="${st.deep?2.6:1.6}"/>`;
+  const padx = w*0.16, pady = h*0.3, cw = (w-padx*2)/cols, ch = (h*0.8-pady)/rows;
+  for(let r=0;r<rows;r++) for(let q=0;q<cols;q++){
+    const cx = x+padx+cw*(q+0.5), cy = y+h*0.12+pady*0.6+ch*(r+0.5), rr = Math.min(cw,ch)*(st.big?0.42:0.3);
+    g += st.v ? `<path d="M${cx-rr} ${cy-rr}L${cx} ${cy+rr}L${cx+rr} ${cy-rr}" fill="none" stroke="${c}" stroke-width="1" opacity=".8"/>`
+              : `<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${c}" opacity=".5"/>`;
+  }
+  return g;
+}
+function itemIcon(item, w=22, h=16){
+  const st = itemStyle(item);
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="vertical-align:-3px" role="img"><title>${esc(st.nm)}</title>${iconMarkup(st,0,0,w,h)}</svg>`;
+}
 function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 function spPill(k){ const G=GROUP[UNITS[k].g]; return `<span class="sp" style="background:${G.fill};border-color:${G.stroke}">${UNITS[k].g}세부</span>`; }
@@ -686,7 +747,9 @@ function renderLayout(){
              `<text x="${x+7+lw/2}" y="${y+UH-12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ready?'#0b8043':'#6b7685'}">${ready?'장비 준비 완료':'장비 준비 전'}</text>`; }
       h += `<title>${esc(U.short)} (${U.g}세부) — ${ready?'장비 준비 완료':'장비 준비 전'} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
       if(lab){ const bw=100, bx=x+w/2-bw/2, by = row==='top' ? y+UH-8 : y-12;
-        over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${x+w/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`; }
+        over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${x+w/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`;
+        // 지금 옮기는 소모품 그림을 꺼내는 곳·놓는 곳에 함께 표시합니다
+        if(s && s.type==='m' && s.item) over += `<g transform="translate(${bx-28},${by+1})"><rect x="-2" y="-2" width="28" height="21" rx="4" fill="#fff" stroke="${lc}" stroke-width="1.5"/>${iconMarkup(itemStyle(s.item),1,1,22,16)}</g>`; }
     }
   }
   // 현재 스텝의 이송 경로 (실선 = 물건을 들고, 점선 = 집으러 가는 길), 색 = 맡은 로봇
@@ -703,6 +766,7 @@ function renderLayout(){
 }
 function homePos(){ const B = zoneBounds(L); const o=[]; for(let r=0;r<NR;r++) o.push((B[r]+B[r+1])/2*PITCH); return o; }
 function drawRobots(xs, target, actIdx, loaded){
+  if(cur>=0 && steps[cur] && steps[cur].type==='m') CARRY = steps[cur].item; else CARRY = '';
   const g = document.getElementById('scara'); if(!g) return;
   const y = RY+RH/2; let out = '';
   xs.forEach((xmm,r)=>{
@@ -713,7 +777,7 @@ function drawRobots(xs, target, actIdx, loaded){
       arm = `<line x1="${x}" y1="${y}" x2="${x}" y2="${ty}" stroke="${c}" stroke-width="6" stroke-linecap="round"/><circle cx="${x}" cy="${ty}" r="5" fill="#ffd54f" stroke="${c}"/>`; }
     out += `<g opacity="${actIdx<0||act?1:.55}"><rect x="${x-26}" y="${y-13}" width="52" height="26" rx="5" fill="#59636f"/>${arm}`+
       `<circle cx="${x}" cy="${y}" r="15" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+3.5}" text-anchor="middle" font-size="8.5" fill="#fff" font-weight="700">로봇</text>`+
-      (act && loaded ? `<rect x="${x+17}" y="${y-22}" width="20" height="13" rx="2" fill="#ffd54f" stroke="${c}"/>` : '')+
+      (act && loaded && CARRY ? `<g transform="translate(${x+15},${y-26})">${iconMarkup(itemStyle(CARRY),0,0,24,17)}</g>` : '')+
       `<text x="${x}" y="${y+29}" text-anchor="middle" font-size="10" font-weight="700" fill="${c}" stroke="#f3f4f6" stroke-width="3" paint-order="stroke">${Math.round(xmm)} mm</text></g>`;
   });
   g.innerHTML = out;
@@ -736,10 +800,10 @@ function renderNow(){
     const who = '🤖 로봇이';
     const tline = `<div class="meta">시작 ${fmtT(o.start)} · 끝 ${fmtT(o.end)} (이 스텝 ${fmtT(o.dur)}) — 공정 시작 시점부터 잰 시각</div>`;
     if(s.type==='m' && s.a===s.b)
-      el.innerHTML = head + `<div class="big">${who} <u>${esc(s.item)}</u>을(를) <span class="pB">${UNITS[s.a].short}</span> 안에서 정위치에 놓습니다</div><div class="meta">${esc(s.text)}</div>` + tline;
+      el.innerHTML = head + `<div class="big">${who} ${itemIcon(s.item,24,17)} <u>${esc(s.item)}</u>을(를) <span class="pB">${UNITS[s.a].short}</span> 안에서 정위치에 놓습니다</div><div class="meta">${esc(s.text)}</div>` + tline;
     else if(s.type==='m')
       el.innerHTML = head + `<div class="big">${who} 옮깁니다: <span class="pA">① ${UNITS[s.a].short}</span> → <span class="pB">② ${UNITS[s.b].short}</span></div>`+
-        `<div class="meta">옮기는 물건: <b>${esc(s.item)}</b> · ${esc(s.text)}</div>`+
+        `<div class="meta">옮기는 물건: ${itemIcon(s.item,24,17)} <b>${esc(s.item)}</b> <span style="color:#6b7685">(${esc(itemStyle(s.item).nm)})</span> · ${esc(s.text)}</div>`+
         `<div class="meta">집으러 가는 거리 ${(o.legs.reduce((a,l)=>a+l.app,0)/1000).toFixed(1)} m · 들고 이동 ${(o.legs.reduce((a,l)=>a+l.car,0)/1000).toFixed(1)} m</div>` + tline;
     else
       el.innerHTML = head + `<div class="big">⚙ <span class="pB">${UNITS[s.a].short}</span> 장비가 작동합니다</div><div class="meta">${esc(s.text)} · 이 동안 로봇은 다른 스텝을 진행할 수 있습니다</div>` + tline;
@@ -762,7 +826,7 @@ function renderSteps(){
   steps.forEach((s,i)=>{
     if(s.wf!==wf){ wf=s.wf; h += `<div class="wfh">${wf}. ${WF[wf]}</div>`; }
     if(s.uo!==uo){ uo=s.uo; h += `<div class="uoh">${uo} ${UO[uo]}</div>`; }
-    h += `<div class="st" data-i="${i}"><span class="sid">${s.id}</span><span>${s.type==='m'?'⇄':'⚙'}</span><span>${s.type==='m'?`<b>${UNITS[s.a].short} → ${UNITS[s.b].short}</b><br>`:`<b>${UNITS[s.a].short}</b> · `}${esc(s.text)}</span></div>`;
+    h += `<div class="st" data-i="${i}"><span class="sid">${s.id}</span><span>${s.type==='m'?itemIcon(s.item,20,15):'⚙'}</span><span>${s.type==='m'?`<b>${UNITS[s.a].short} → ${UNITS[s.b].short}</b><br>`:`<b>${UNITS[s.a].short}</b> · `}${esc(s.text)}</span></div>`;
   });
   document.getElementById('steps').innerHTML = h;
   markSteps(false);
@@ -813,7 +877,7 @@ function renderTab(){
 }
 
 /* ===================== 진행 제어 ===================== */
-function renderAll(scroll=true){ renderCards(); renderLayout(); renderNow(); markSteps(scroll); renderTab(); }
+function renderAll(scroll=true){ renderItemLegend(); renderCards(); renderLayout(); renderNow(); markSteps(scroll); renderTab(); }
 function go(i, animate){
   cancelAnimationFrame(animId);
   i = Math.max(-1, Math.min(steps.length-1, i));
