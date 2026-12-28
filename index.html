@@ -646,22 +646,23 @@ const px = mm => MX + mm*CW/PITCH;
 /* ===================== 옮기는 소모품 그림 ===================== */
 const ITEM_RULES = [
   [/competent cell/i, {sh:'tube', c:'#d81b60', nm:'competent cell 튜브'}],
-  [/SOC/i,            {sh:'tube', c:'#7cb342', nm:'SOC medium 튜브'}],
+  [/SOC/i,            {sh:'tube', c:'#3949ab', nm:'SOC medium 튜브'}],
   [/발효용/i,          {sh:'tube', c:'#e8710a', nm:'발효용 배지 튜브'}],
   [/액체배지/i,        {sh:'tube', c:'#0b8043', nm:'액체배지 튜브'}],
   [/plasmid prep/i,   {sh:'tube', c:'#8e24aa', nm:'plasmid prep 시약'}],
   [/PCR.*(튜브|시약)/i,{sh:'tube', c:'#00acc1', nm:'PCR 시약 튜브'}],
   [/튜브|시약/,        {sh:'tube', c:'#e8b10a', nm:'시약 튜브'}],
   [/agar/i,           {sh:'dish', c:'#8ab648', nm:'agar plate (고체배지)'}],
-  [/deep well/i,      {sh:'plate',c:'#1a73e8', rows:3, deep:true, nm:'deep well plate'}],
-  [/6 well/i,         {sh:'plate',c:'#e8710a', rows:2, big:true,  nm:'6 well plate'}],
-  [/one-well/i,       {sh:'plate',c:'#9aa3af', rows:1, nm:'one-well plate'}],
-  [/PCR/i,            {sh:'plate',c:'#00acc1', rows:3, nm:'PCR plate'}],
-  [/96 well/i,        {sh:'plate',c:'#1a73e8', rows:3, nm:'96 well plate'}],
-  [/v-bottom/i,       {sh:'plate',c:'#8e24aa', rows:3, v:true, nm:'v-bottom plate'}],
-  [/추출/,            {sh:'plate',c:'#546e7a', rows:3, nm:'추출 plate'}]
+  [/deep well/i,      {sh:'plate',c:'#00308f', well:'deep',  rows:2, cols:4, nm:'deep well plate (깊은 사각 well)'}],
+
+  [/one-well/i,       {sh:'plate',c:'#6b7685', well:'one',   rows:1, cols:1, nm:'one-well plate (칸막이 없음)'}],
+  [/PCR/i,            {sh:'plate',c:'#00acc1', well:'cone',  rows:3, cols:5, nm:'PCR plate (원뿔 well)'}],
+  [/96 well/i,        {sh:'plate',c:'#1a73e8', well:'round', rows:3, cols:5, nm:'96 well plate (둥근 얕은 well)'}],
+  [/6 well/i,         {sh:'plate',c:'#e8710a', well:'big',   rows:2, cols:3, nm:'6 well plate (큰 원형 well)'}],
+  [/v-bottom/i,       {sh:'plate',c:'#8e24aa', well:'v',     rows:3, cols:5, nm:'v-bottom plate (V자 well)'}],
+  [/추출/,            {sh:'plate',c:'#0b8043', well:'square',rows:2, cols:4, nm:'추출 plate (사각 well)'}]
 ];
-const ITEM_FALLBACK = {sh:'plate', c:'#9aa3af', rows:2, nm:'plate'};
+const ITEM_FALLBACK = {sh:'plate', c:'#9aa3af', well:'round', rows:2, cols:4, nm:'plate'};
 function itemStyle(item){
   for(const [re, st] of ITEM_RULES) if(re.test(item)) return st;
   return ITEM_FALLBACK;
@@ -680,13 +681,23 @@ function iconMarkup(st, x, y, w, h){
     return `<ellipse cx="${cx}" cy="${cy}" rx="${r*1.25}" ry="${r}" fill="#fff" stroke="${c}" stroke-width="1.8"/>`+
            `<ellipse cx="${cx}" cy="${cy}" rx="${r*0.78}" ry="${r*0.6}" fill="${c}" opacity=".3"/>`;
   }
-  const rows = st.rows || 3, cols = st.big ? 3 : rows+2;
-  let g = `<rect x="${x}" y="${y+h*0.12}" width="${w}" height="${h*0.8}" rx="2.5" fill="#fff" stroke="${c}" stroke-width="${st.deep?2.6:1.6}"/>`;
-  const padx = w*0.16, pady = h*0.3, cw = (w-padx*2)/cols, ch = (h*0.8-pady)/rows;
+  // well plate — 종류마다 테두리와 well 모양을 다르게 그립니다
+  const well = st.well || 'round', rows = st.rows || 3, cols = st.cols || 5;
+  const top = y+h*0.12, bh = h*0.8;
+  let g = `<rect x="${x}" y="${top}" width="${w}" height="${bh}" rx="2.5" fill="#fff" stroke="${c}" stroke-width="1.6"/>`;
+  if(well === 'deep') g += `<rect x="${x+1.8}" y="${top+1.8}" width="${w-3.6}" height="${bh-3.6}" rx="1.5" fill="none" stroke="${c}" stroke-width="1" opacity=".7"/>`;
+  if(well === 'one'){
+    g += `<rect x="${x+w*0.14}" y="${top+bh*0.2}" width="${w*0.72}" height="${bh*0.6}" rx="2" fill="${c}" opacity=".3"/>`;
+    return g;
+  }
+  const padx = w*0.14, pady = bh*0.26, cw = (w-padx*2)/cols, ch = (bh-pady)/rows;
   for(let r=0;r<rows;r++) for(let q=0;q<cols;q++){
-    const cx = x+padx+cw*(q+0.5), cy = y+h*0.12+pady*0.6+ch*(r+0.5), rr = Math.min(cw,ch)*(st.big?0.42:0.3);
-    g += st.v ? `<path d="M${cx-rr} ${cy-rr}L${cx} ${cy+rr}L${cx+rr} ${cy-rr}" fill="none" stroke="${c}" stroke-width="1" opacity=".8"/>`
-              : `<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${c}" opacity=".5"/>`;
+    const cx = x+padx+cw*(q+0.5), cy = top+pady*0.5+ch*(r+0.5), rr = Math.min(cw,ch)*(well==='big'?0.44:0.32);
+    if(well === 'v')          g += `<path d="M${cx-rr} ${cy-rr}L${cx} ${cy+rr}L${cx+rr} ${cy-rr}" fill="none" stroke="${c}" stroke-width="1.1"/>`;
+    else if(well === 'cone')  g += `<path d="M${cx-rr} ${cy-rr}L${cx+rr} ${cy-rr}L${cx} ${cy+rr}Z" fill="${c}" opacity=".7"/>`;
+    else if(well === 'deep')  g += `<rect x="${cx-cw*0.3}" y="${cy-ch*0.42}" width="${cw*0.6}" height="${ch*0.84}" rx="${cw*0.22}" fill="${c}" opacity=".6"/>`;
+    else if(well === 'square')g += `<rect x="${cx-rr}" y="${cy-rr}" width="${rr*2}" height="${rr*2}" fill="none" stroke="${c}" stroke-width="1.1"/>`;
+    else                      g += `<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${c}" opacity="${well==='big'?.45:.5}"/>`;
   }
   return g;
 }
