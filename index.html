@@ -104,6 +104,7 @@
   .kpi{background:#f3f5f8;border-radius:8px;padding:6px 14px;min-width:130px}
   .kpi b{font-size:18px}
   .kpi span{font-size:12px}
+  .rb{display:inline-block;color:#fff;border-radius:5px;padding:1px 7px;font-size:11.5px;font-weight:700;white-space:nowrap}
   .sp{display:inline-block;border:1px solid;border-radius:4px;font-size:11px;font-weight:700;padding:0 5px;margin-right:4px;color:#1d2430}
   .barrow{grid-template-columns:230px 1fr 80px 190px}
   .brk{color:var(--mute);font-size:12px}
@@ -125,6 +126,9 @@
         <option value="1,2,3,4,6,7">DNA 추출 경로 (1·2·3·4·6·7)</option>
         <option value="1,2,3,4,5,6,7">PCR 확인 + 추출 (1~7)</option>
       </select>
+    </label>
+    <label><b>배치 case</b>
+      <select id="caseSel"></select>
     </label>
     <span class="optl">포함할 단계 (클릭해서 켜고 끄기)</span>
     <div class="chips" id="wfChips"></div>
@@ -157,6 +161,7 @@
             열 수 <button id="colMinus">−</button> <b id="colN"></b> <button id="colPlus">+</button>
             <button id="resetLayout">기본 배치로</button>
           </span>
+          <button id="readyBtn">실물 준비 표시</button>
           <button id="editBtn">배치 편집</button>
         </div>
       </div>
@@ -176,22 +181,31 @@
         <span><i style="background:#1d2430;border-radius:6px;width:22px"></i>검은 숫자 = 지금까지 사용 횟수</span>
         <span><i style="background:rgba(232,113,10,.35)"></i>레일의 주황 = 자주 지나간 구간</span>
         <span>흐린 장비 = 이 경로에서 안 씀</span>
+        <span class="sep"></span>
+        <span><b>실물</b></span>
+        <span><i style="background:#0b8043"></i>실물 준비 완료 (색이 채워진 칸)</span>
+        <span><i style="background:#fff;border:1.5px dashed #8a94a3"></i>준비 전 (점선 + 빗금)</span>
+        <span class="sep"></span>
+        <span><b>로봇</b></span>
+        <span><i style="background:#1d2430"></i>로봇 1</span>
+        <span><i style="background:#2e5fa3"></i>로봇 2</span>
+        <span><i style="background:#7b3fa0"></i>로봇 3</span>
+        <span>흰 동그라미 = 로봇끼리 넘겨주는 지점</span>
       </div>
       <div class="kpis">
         <div class="kpi"><b id="kMoves">0</b><span>로봇이 옮긴 횟수</span></div>
+        <div class="kpi"><b id="kTime">0</b><span>여기까지 걸린 시간 (로봇 3대 병렬)</span></div>
+        <div class="kpi"><b id="kHand">0</b><span>로봇끼리 넘겨준 횟수</span></div>
         <div class="kpi"><b id="kDist">0</b><span>로봇 총 이동 거리 (m)</span></div>
         <div class="kpi"><b id="kLoad">0</b><span>물건을 들고 이동 (m)</span></div>
-        <div class="kpi"><b id="kEmpty">0</b><span>빈손으로 이동 (m)</span></div>
       </div>
     </div>
 
     <div class="panel" style="margin-top:12px">
-      <h2>③ 장비 사용 통계 <span class="h2s">— 위에서 진행한 지점까지 집계됩니다</span></h2>
+      <h2>③ 장비 사용 통계 · 배치 비교 <span class="h2s">— 사용 횟수는 위에서 진행한 지점까지 집계됩니다</span></h2>
       <div class="tabs" id="tabs">
         <button data-t="bar" class="sel">장비별 사용 횟수</button>
-        <button data-t="mat">단계별 사용 표</button>
-        <button data-t="line">누적 그래프</button>
-        <button data-t="path">로봇 동선</button>
+        <button data-t="case">배치 case 비교</button>
       </div>
       <div id="tab"></div>
     </div>
@@ -222,14 +236,32 @@ const UNITS = {
   MPR:  {name:['Microplate','Reader'], short:'Microplate Reader', g:5, span:1, c:'#9e9e9e'},
   MIC:  {name:['Microscope','Barcode'], short:'Microscope/Barcode', g:5, span:1, c:'#bdbdbd'}
 };
-const DEFAULT_LAYOUT = {
-  cols:7,
-  top:['CEN','LH8','LH96','INC','FER','PEX','PEX'],
-  bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK'],
-  park:['MPR','MIC']
-};
-const PITCH = 1000; // mm, 큐비컬 1칸 (7000mm / 7칸)
+const PITCH = 1000; // mm, 큐비컬 1칸
+const NR = 3;       // SCARA 로봇 대수 (레일 분담)
+const VROB = 500;   // mm/s 레일 이동 속도 (가정)
+const T_PICK = 4, T_PLACE = 4; // s, 집고 놓는 데 걸리는 시간 (가정)
+
+/* 배치 case — 탭에서 서로 비교합니다. 모두 8칸(큐비컬) 기준.
+   현미경(MIC)과 microplate reader(MPR)를 각각 하나의 큐비컬로 배치했습니다. */
+const CASES = [
+  {key:'A', name:'A. 기본 (문서 배치 + 현미경·리더 추가)', note:'v1.2 문서 배치 뒤에 현미경과 microplate reader를 이어 붙인 배치',
+   cols:8, top:['CEN','LH8','LH96','INC','FER','PEX','PEX','MIC'], bot:['CAP','SEAL','PCR','HOTEL','STO','CPK','CPK','MPR']},
+  {key:'B', name:'B. 액체 핸들러 중앙 집중', note:'가장 많이 쓰이는 액체 핸들러 2대를 가운데에 두고 시약·소모품을 양옆에 배치',
+   cols:8, top:['CEN','STO','LH8','LH96','INC','PEX','PEX','MIC'], bot:['SEAL','CAP','HOTEL','PCR','CPK','CPK','FER','MPR']},
+  {key:'C', name:'C. 세부별 그룹화', note:'담당 세부끼리 모아 배치 — 장비 반입과 유지보수에 유리한 배치',
+   cols:8, top:['PEX','PEX','FER','CPK','CPK','CEN','SEAL','MIC'], bot:['LH8','LH96','HOTEL','STO','CAP','PCR','INC','MPR']},
+  {key:'D', name:'D. 이송 빈도 기반 (왕복 최소화)', note:'서로 자주 오가는 짝(시약↔캡·핸들러, 씰러↔인큐베이터)을 붙인 배치',
+   cols:8, top:['CEN','CAP','LH8','LH96','SEAL','INC','CPK','CPK'], bot:['MIC','STO','HOTEL','FER','PCR','MPR','PEX','PEX']},
+  {key:'E', name:'E. 로봇 존 균형', note:'로봇 3대의 존마다 작업량이 고르게 나뉘도록 배치 — 핸드오프를 줄이는 것이 목표',
+   cols:9, top:['STO','CAP','LH8','CEN','SEAL','LH96','INC','CPK','CPK'], bot:['MIC','HOTEL','PCR','MPR','FER','PEX','PEX',null,null]}
+];
+const DEFAULT_LAYOUT = {cols:CASES[0].cols, top:CASES[0].top.slice(), bot:CASES[0].bot.slice(), park:[]};
 const HOME = 'HOTEL';
+
+/* 실물 준비 완료 여부 (2026-12-28 기준: 5세부·3세부 장비만 실물 있음).
+   "실물 준비 표시" 버튼으로 장비를 클릭해 바꿀 수 있고, 브라우저에 저장됩니다. */
+const READY_DEFAULT = {};
+Object.keys(UNITS).forEach(k=>{ READY_DEFAULT[k] = (UNITS[k].g===5 || UNITS[k].g===3) ? 1 : 0; });
 
 /* ===================== 프로토콜 (v1.2 세부 동작 시퀀스) ===================== */
 const WF = {1:'DNA 조립',2:'형질 전환',3:'고체 배양',4:'콜로니 피킹',5:'타겟 DNA 증폭 (PCR)',6:'액체 세포 배양',7:'플라스미드 DNA 추출',8:'균주 발효'};
@@ -392,65 +424,153 @@ const ALL = RAW.map(r=>{
 
 /* ===================== 상태 ===================== */
 let L = loadLayout();
+let READY = loadReady();
+let caseKey = localStorage.getItem('kbdx-case') || 'A';
 let wfOn = new Set([1,2,3,4,5,6,7,8]);
 let withInf = true;
 let steps = [];      // 현재 선택된 프로토콜
-let info = [];       // 스텝별 사전 계산(동선)
+let info = [];       // 스텝별 일정(로봇 배정·시각)
+let SIM = null;      // 현재 배치의 시뮬레이션 결과
 let cur = -1;        // 현재 스텝 인덱스 (-1 = 시작 전)
-let playing = false, animId = 0, editing = false, sel = null, tab = 'bar';
+let playing = false, animId = 0, editing = false, readyMode = false, sel = null, tab = 'bar';
 
 function loadLayout(){
-  try{ const s = JSON.parse(localStorage.getItem('kbdx-layout-v1')); if(s && s.top && s.bot) return s; }catch(e){}
+  try{ const s = JSON.parse(localStorage.getItem('kbdx-layout-v2')); if(s && s.top && s.bot) return s; }catch(e){}
   return JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
 }
-function saveLayout(){ try{ localStorage.setItem('kbdx-layout-v1', JSON.stringify(L)); }catch(e){} }
+function saveLayout(){ try{ localStorage.setItem('kbdx-layout-v2', JSON.stringify(L)); localStorage.setItem('kbdx-case', caseKey); }catch(e){} }
+function loadReady(){
+  try{ const s = JSON.parse(localStorage.getItem('kbdx-ready-v1')); if(s) return Object.assign({}, READY_DEFAULT, s); }catch(e){}
+  return Object.assign({}, READY_DEFAULT);
+}
+function saveReady(){ try{ localStorage.setItem('kbdx-ready-v1', JSON.stringify(READY)); }catch(e){} }
+function caseOf(key){ return CASES.find(c=>c.key===key); }
+function layoutOfCase(c){ return {cols:c.cols, top:c.top.slice(), bot:c.bot.slice(), park:[]}; }
 
-/* ===================== 배치/동선 계산 ===================== */
-function place(id){
+/* ===================== 배치 / 로봇 존 ===================== */
+function placeIn(Lx, id){
   for(const row of ['top','bot']){
-    const i = L[row].indexOf(id);
+    const i = Lx[row].indexOf(id);
     if(i>=0){ const len = UNITS[id].span; return {row, start:i, len, x:(i+len/2)*PITCH}; }
   }
   return null;
 }
+function place(id){ return placeIn(L, id); }
 function xOf(id){ const p = place(id); return p ? p.x : null; }
+// 레일을 로봇 대수만큼 나눈 경계 (칸 번호)
+function zoneBounds(Lx){
+  const B = [0];
+  for(let r=1;r<NR;r++) B.push(Math.round(Lx.cols*r/NR));
+  B.push(Lx.cols); return B;
+}
+function zoneOf(B, x){
+  for(let r=0;r<NR;r++) if(x < B[r+1]*PITCH || r===NR-1) return r;
+  return NR-1;
+}
+// 출발~도착이 다른 존이면 경계에서 로봇끼리 넘겨줍니다 (핸드오프)
+function legsFor(B, xa, xb){
+  const za = zoneOf(B,xa), zb = zoneOf(B,xb);
+  if(za===zb) return [{r:za, from:xa, to:xb}];
+  const dir = zb>za ? 1 : -1, out = []; let cur2 = xa;
+  for(let r=za; r!==zb; r+=dir){
+    const bnd = (dir>0 ? B[r+1] : B[r]) * PITCH;
+    out.push({r, from:cur2, to:bnd}); cur2 = bnd;
+  }
+  out.push({r:zb, from:cur2, to:xb});
+  return out;
+}
+
+/* ===================== 장비 동작 시간 (설명문에서 읽어 들임) ===================== */
+const OP_DEFAULT = 30; // s, 시간이 적혀 있지 않은 동작의 가정값
+function opSec(text){
+  if(/overnight/i.test(text)) return 16*3600;              // 가정: 16시간
+  let base = 0; const re = /(\d+(?:\.\d+)?)\s*(초|분|시간)/g; let m;
+  while((m = re.exec(text))) base += +m[1] * (m[2]==='초'?1:m[2]==='분'?60:3600);
+  const cyc = text.match(/사이클\s*(\d+)\s*회/);
+  if(cyc) base *= +cyc[1];
+  return base || OP_DEFAULT;
+}
+function fmtT(sec){
+  if(sec < 60) return sec.toFixed(0)+'초';
+  if(sec < 3600) return Math.floor(sec/60)+'분 '+Math.round(sec%60)+'초';
+  const h = Math.floor(sec/3600), m2 = Math.round(sec%3600/60);
+  return h+'시간'+(m2?' '+m2+'분':'');
+}
+
+/* ===================== 병렬 시뮬레이션 (로봇 3대) =====================
+   모델: 장비와 로봇을 자원으로 보고, 자원이 비는 대로 스텝을 당겨서 실행합니다.
+   서로 다른 장비를 쓰는 스텝(예: 배양 중 다른 분주)은 겹쳐서 진행됩니다. */
+function simulate(Lx, stepList){
+  const B = zoneBounds(Lx);
+  const X = id => { const p = placeIn(Lx, id); return p ? p.x : null; };
+  const rob = [];
+  for(let r=0;r<NR;r++) rob.push({x:(B[r]+B[r+1])/2*PITCH, free:0, busy:0, dist:0, distEmpty:0, distLoad:0, moves:0, hand:0});
+  const unitFree = {}; const out = []; let handoffs = 0, moves = 0;
+  for(const s of stepList){
+    const ua = unitFree[s.a] || 0;
+    if(s.type === 'o'){
+      const d = opSec(s.text), st = ua;
+      unitFree[s.a] = st + d;
+      out.push({type:'o', start:st, end:st+d, dur:d, legs:[], robots:[], pos:rob.map(r=>r.x)});
+      continue;
+    }
+    const xa = X(s.a), xb = X(s.b);
+    if(xa === null || xb === null){ out.push({type:'m', start:ua, end:ua, dur:0, legs:[], robots:[], pos:rob.map(r=>r.x), skip:true}); continue; }
+    const legs = legsFor(B, xa, xb);
+    let t = Math.max(ua, unitFree[s.b] || 0); const used = [];
+    const start0 = t;
+    legs.forEach((lg, k) => {
+      const r = rob[lg.r], t0 = Math.max(t, r.free);
+      const app = Math.abs(r.x - lg.from) / VROB, car = Math.abs(lg.to - lg.from) / VROB;
+      const end = t0 + app + T_PICK + car + T_PLACE;
+      r.x = lg.to; r.free = end; r.busy += end - t0; r.moves++;
+      if(k){ r.hand++; handoffs++; }
+      lg.t0 = t0; lg.t1 = end; lg.app = app * VROB; lg.car = car * VROB;
+      r.distEmpty += lg.app; r.distLoad += lg.car;
+      t = end; used.push(lg.r);
+    });
+    moves++;
+    unitFree[s.a] = t; unitFree[s.b] = t;
+    out.push({type:'m', start:start0, end:t, dur:t-start0, legs, robots:used, pos:rob.map(r=>r.x)});
+  }
+  rob.forEach(r=>{ r.dist = r.distEmpty + r.distLoad; });
+  const makespan = out.length ? Math.max(...out.map(o=>o.end)) : 0;
+  return {info:out, rob, B, makespan, handoffs, moves,
+          distLoad: rob.reduce((a,r)=>a+r.distLoad,0), distEmpty: rob.reduce((a,r)=>a+r.distEmpty,0)};
+}
+
 function build(){
   steps = ALL.filter(s => wfOn.has(s.wf) && (withInf || !s.inf));
-  const home = xOf(HOME) ?? L.cols*PITCH/2;
-  let x = home; info = [];
-  for(const s of steps){
-    const o = {x0:x, segs:[], empty:0, load:0};
-    if(s.type==='m'){
-      const xa = xOf(s.a) ?? x, xb = xOf(s.b) ?? xa;
-      if(xa!==x){ o.segs.push([x,xa,0]); o.empty = Math.abs(xa-x); }
-      if(xb!==xa){ o.segs.push([xa,xb,1]); o.load = Math.abs(xb-xa); }
-      x = xb;
-    }
-    o.x1 = x; info.push(o);
-  }
+  SIM = simulate(L, steps); info = SIM.info;
   const used = new Set(); steps.forEach(s=>{used.add(s.a); if(s.b) used.add(s.b);});
   const missing = [...used].filter(u=>!place(u));
+  const notReady = [...used].filter(u=>place(u) && !READY[u]);
   const w = document.getElementById('warn');
-  w.style.display = missing.length ? 'block' : 'none';
-  w.textContent = missing.length ? '레일에 배치되지 않은 사용 장비: ' + missing.map(u=>UNITS[u].short).join(', ') + ' — 배치 편집에서 칸에 놓아 주세요 (현재 동선 계산에서 제외됨).' : '';
+  const msg = [];
+  if(missing.length) msg.push('레일에 배치되지 않은 사용 장비: ' + missing.map(u=>UNITS[u].short).join(', ') + ' — 배치 편집에서 칸에 놓아 주세요 (동선 계산에서 제외됨).');
+  if(notReady.length) msg.push('실물 준비가 안 된 장비를 쓰는 경로입니다: ' + notReady.map(u=>UNITS[u].short).join(', ') + ' (시뮬레이션에는 그대로 포함됩니다).');
+  w.style.display = msg.length ? 'block' : 'none';
+  w.innerHTML = msg.join('<br>');
   if(cur >= steps.length) cur = steps.length-1;
 }
 // 0..upto 스텝까지의 누적 통계
 function stats(upto){
   const u = {}; Object.keys(UNITS).forEach(k=>u[k]={out:0,inn:0,op:0,n:0,byUo:{}});
-  const bins = new Array(L.cols*2).fill(0); const trans = {};
-  let empty=0, load=0, moves=0;
+  const bins = new Array(L.cols*2).fill(0);
+  let empty=0, load=0, moves=0, hand=0, span=0;
+  const busy = new Array(NR).fill(0);
   for(let i=0;i<=upto;i++){
-    const s = steps[i], o = info[i];
+    const s = steps[i], o = info[i]; if(!s||!o) continue;
     const touch = new Set([s.a]); if(s.b) touch.add(s.b);
     touch.forEach(k=>{ u[k].n++; u[k].byUo[s.uo]=(u[k].byUo[s.uo]||0)+1; });
-    if(s.type==='m'){ u[s.a].out++; u[s.b].inn++; moves++;
-      const key = s.a+'>'+s.b; trans[key] = trans[key] || {a:s.a,b:s.b,n:0,d:o.load}; trans[key].n++; }
+    if(s.type==='m'){ u[s.a].out++; u[s.b].inn++; if(!o.skip) moves++; hand += Math.max(0, o.legs.length-1); }
     else u[s.a].op++;
-    empty += o.empty; load += o.load;
-    for(const [p,q] of o.segs){ const lo=Math.min(p,q)/500, hi=Math.max(p,q)/500; for(let b=Math.floor(lo); b<Math.ceil(hi); b++) bins[b]++; }
+    o.legs.forEach(lg=>{ empty += lg.app; load += lg.car; busy[lg.r] += lg.t1-lg.t0;
+      const lo=Math.min(lg.from,lg.to)/500, hi=Math.max(lg.from,lg.to)/500;
+      for(let b=Math.floor(lo); b<Math.ceil(hi); b++) if(bins[b]!==undefined) bins[b]++; });
+    span = Math.max(span, o.end);
   }
-  return {u,bins,trans,empty,load,moves};
+  return {u,bins,empty,load,moves,hand,span,busy};
 }
 
 /* ===================== 배치도 렌더 ===================== */
@@ -459,15 +579,23 @@ const px = mm => MX + mm*CW/PITCH;
 function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 function spPill(k){ const G=GROUP[UNITS[k].g]; return `<span class="sp" style="background:${G.fill};border-color:${G.stroke}">${UNITS[k].g}세부</span>`; }
+const RCOL = ['#1d2430','#2e5fa3','#7b3fa0'];
 function renderLayout(){
   const svg = document.getElementById('layout');
   const W = MX*2 + L.cols*CW;
   svg.setAttribute('viewBox',`0 0 ${W} ${SVGH}`);
   svg.classList.toggle('edit', editing);
   const S = stats(cur), T = stats(steps.length-1), maxBin = Math.max(1,...T.bins), s = steps[cur];
+  const B = zoneBounds(L);
   let h = `<rect x="${MX}" y="${RY}" width="${L.cols*CW}" height="${RH}" rx="10" fill="#f3f4f6" stroke="#35557f" stroke-width="2"/>`, over = '';
   S.bins.forEach((c,b)=>{ if(c) h += `<rect x="${px(b*500)+1}" y="${RY+2}" width="${CW/2-2}" height="${RH-4}" fill="${ACC}" opacity="${0.06+0.34*c/maxBin}"><title>이 구간을 ${c}번 지나감</title></rect>`; });
-  h += `<text x="${MX+10}" y="${RY+15}" font-size="10.5" fill="#6b7685">로봇(SCARA) 레일</text>`;
+  // 로봇 3대의 담당 구간 (존)
+  for(let r=0;r<NR;r++){
+    const x0 = px(B[r]*PITCH), x1 = px(B[r+1]*PITCH);
+    if(r) h += `<line x1="${x0}" y1="${RY}" x2="${x0}" y2="${RY+RH}" stroke="#35557f" stroke-width="2" stroke-dasharray="5 4"/>`;
+    h += `<text x="${(x0+x1)/2}" y="${RY+RH-6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${RCOL[r]}" opacity=".8">로봇 ${r+1} 담당 구간</text>`;
+  }
+  h += `<text x="${MX+10}" y="${RY+15}" font-size="10.5" fill="#6b7685">로봇(SCARA) 레일 — 3대가 구간을 나눠 맡고, 구간을 넘는 이송은 경계에서 넘겨줍니다</text>`;
   for(const row of ['top','bot']){
     const y = row==='top' ? TY : BY;
     for(let i=0;i<L.cols;i++){
@@ -485,42 +613,54 @@ function renderLayout(){
       else if(s && s.type==='m' && isA && isB){ stroke=ACC; sw=4.5; lab='정위치'; lc=ACC; }
       else if(s && s.type==='m' && isB){ stroke=ACC; sw=4.5; lab='② 여기에 놓음'; lc=ACC; }
       else if(s && s.type==='m' && isA){ stroke=INK; sw=4.5; lab='① 여기서 꺼냄'; lc=INK; }
-      const selected = sel && sel.id===id;
+      const selected = sel && sel.id===id, ready = !!READY[id];
+      const dash = selected ? '7 4' : (ready ? '' : '8 5');
       h += `<g class="unit" data-row="${row}" data-i="${i}" opacity="${tot||editing?1:0.45}">`+
-           `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="${G.fill}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${selected?'stroke-dasharray="7 4"':''}/>`;
+           `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="${ready?G.fill:'#fff'}" stroke="${selected?ACC:stroke}" stroke-width="${selected?5:sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`+
+           (ready ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${UH}" rx="12" fill="url(#hatch)" opacity=".75" pointer-events="none"/>`);
       const lines = U.name, ly = y+UH/2 - (lines.length-1)*7 + 10;
       lines.forEach((t,k)=>{ h += `<text x="${x+w/2}" y="${ly+k*14}" text-anchor="middle" font-size="${k?10.5:12.5}" ${k?'fill="#444"':'font-weight="700"'}>${esc(t)}</text>`; });
       // 담당 세부 표시
       h += `<rect x="${x+7}" y="${y+7}" width="40" height="18" rx="5" fill="#fff" stroke="${G.stroke}" stroke-width="1.2"/><text x="${x+27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">${U.g}세부</text>`;
       // 누적 사용 횟수
       h += `<rect x="${x+w-47}" y="${y+7}" width="40" height="18" rx="9" fill="${n?INK:'#fff'}" stroke="${INK}" stroke-width="1"/><text x="${x+w-27}" y="${y+20}" text-anchor="middle" font-size="11" font-weight="700" fill="${n?'#fff':INK}">${n}회</text>`;
-      h += `<title>${esc(U.short)} (${U.g}세부) — 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
+      // 실물 준비 완료 / 준비 전
+      h += `<rect x="${x+7}" y="${y+UH-25}" width="${ready?74:58}" height="18" rx="5" fill="${ready?'#0b8043':'#fff'}" stroke="${ready?'#0b8043':'#8a94a3'}" stroke-width="1.2" ${ready?'':'stroke-dasharray="4 3"'}/>`+
+           `<text x="${x+7+(ready?37:29)}" y="${y+UH-12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ready?'#fff':'#6b7685'}">${ready?'실물 준비 완료':'준비 전'}</text>`;
+      h += `<title>${esc(U.short)} (${U.g}세부) — ${ready?'실물 준비 완료':'실물 준비 전'} · 지금까지 ${n}회 / 이 경로 전체 ${tot}회 (꺼냄 ${S.u[id].out}, 놓음 ${S.u[id].inn}, 작동 ${S.u[id].op})</title></g>`;
       if(lab){ const bw=100, bx=x+w/2-bw/2, by = row==='top' ? y+UH-8 : y-12;
         over += `<rect x="${bx}" y="${by}" width="${bw}" height="20" rx="10" fill="${lc}" stroke="#fff" stroke-width="1.5"/><text x="${x+w/2}" y="${by+14}" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${lab}</text>`; }
     }
   }
-  // 현재 스텝의 로봇 이동 경로 (점선 = 빈손, 실선 = 물건을 들고)
+  // 현재 스텝의 이송 경로 (실선 = 물건을 들고, 점선 = 집으러 가는 길), 색 = 맡은 로봇
   if(s && s.type==='m' && cur>=0){
     const yy = RY+RH/2;
-    for(const [p,q,ld] of info[cur].segs){
-      const y2 = ld ? yy-10 : yy+10, dir = q>p?1:-1;
-      h += `<line x1="${px(p)}" y1="${y2}" x2="${px(q)-dir*7}" y2="${y2}" stroke="${ld?ACC:'#8a94a3'}" stroke-width="${ld?4:2.5}" ${ld?'':'stroke-dasharray="6 4"'} stroke-linecap="round"/>`+
-           `<path d="M${px(q)} ${y2}l${-dir*9} -5v10z" fill="${ld?ACC:'#8a94a3'}"/>`;
-    }
+    info[cur].legs.forEach((lg,k)=>{
+      const dir = lg.to>lg.from?1:-1, c = RCOL[lg.r];
+      h += `<line x1="${px(lg.from)}" y1="${yy-10}" x2="${px(lg.to)-dir*7}" y2="${yy-10}" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`+
+           `<path d="M${px(lg.to)} ${yy-10}l${-dir*9} -5v10z" fill="${c}"/>`;
+      if(k) h += `<circle cx="${px(lg.from)}" cy="${yy-10}" r="6" fill="#fff" stroke="${c}" stroke-width="2.5"><title>로봇끼리 넘겨주는 지점</title></circle>`;
+    });
   }
-  svg.innerHTML = h + `<g id="scara"></g>` + over;
-  const x = cur>=0 ? info[cur].x1 : (xOf(HOME) ?? L.cols*PITCH/2);
-  drawScara(x, s && s.type==='m' ? s.b : null, false);
+  svg.innerHTML = `<defs><pattern id="hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><line x1="0" y1="0" x2="0" y2="7" stroke="#c5ccd6" stroke-width="3"/></pattern></defs>` + h + `<g id="scara"></g>` + over;
+  drawRobots(cur>=0 ? info[cur].pos : homePos(), s && s.type==='m' ? s.b : null, -1);
 }
-function drawScara(xmm, target, loaded){
+function homePos(){ const B = zoneBounds(L); const o=[]; for(let r=0;r<NR;r++) o.push((B[r]+B[r+1])/2*PITCH); return o; }
+function drawRobots(xs, target, actIdx, loaded){
   const g = document.getElementById('scara'); if(!g) return;
-  const x = px(xmm), y = RY+RH/2; let arm='';
-  const p = target && place(target);
-  if(p){ const ty = p.row==='top' ? RY-4 : RY+RH+4; arm = `<line x1="${x}" y1="${y}" x2="${x}" y2="${ty}" stroke="#1d2430" stroke-width="6" stroke-linecap="round"/><circle cx="${x}" cy="${ty}" r="5" fill="#ffd54f" stroke="#1d2430"/>`; }
-  g.innerHTML = `<rect x="${x-26}" y="${y-13}" width="52" height="26" rx="5" fill="#59636f"/>${arm}`+
-    `<circle cx="${x}" cy="${y}" r="15" fill="#1d2430" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+3.5}" text-anchor="middle" font-size="8.5" fill="#fff" font-weight="700">로봇</text>`+
-    (loaded ? `<rect x="${x+17}" y="${y-22}" width="20" height="13" rx="2" fill="#ffd54f" stroke="#1d2430"/>` : '')+
-    `<text x="${x}" y="${y+29}" text-anchor="middle" font-size="10" font-weight="700" fill="#1d2430" stroke="#f3f4f6" stroke-width="3" paint-order="stroke">${Math.round(xmm)} mm</text>`;
+  const y = RY+RH/2; let out = '';
+  xs.forEach((xmm,r)=>{
+    const x = px(xmm), c = RCOL[r], act = r===actIdx;
+    let arm = '';
+    const p = (act || actIdx<0) && target && place(target);
+    if(p && (act || actIdx<0)){ const ty = p.row==='top' ? RY-4 : RY+RH+4;
+      arm = `<line x1="${x}" y1="${y}" x2="${x}" y2="${ty}" stroke="${c}" stroke-width="6" stroke-linecap="round"/><circle cx="${x}" cy="${ty}" r="5" fill="#ffd54f" stroke="${c}"/>`; }
+    out += `<g opacity="${actIdx<0||act?1:.55}"><rect x="${x-26}" y="${y-13}" width="52" height="26" rx="5" fill="#59636f"/>${arm}`+
+      `<circle cx="${x}" cy="${y}" r="15" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+3.5}" text-anchor="middle" font-size="9.5" fill="#fff" font-weight="700">R${r+1}</text>`+
+      (act && loaded ? `<rect x="${x+17}" y="${y-22}" width="20" height="13" rx="2" fill="#ffd54f" stroke="${c}"/>` : '')+
+      `<text x="${x}" y="${y+29}" text-anchor="middle" font-size="10" font-weight="700" fill="${c}" stroke="#f3f4f6" stroke-width="3" paint-order="stroke">${Math.round(xmm)} mm</text></g>`;
+  });
+  g.innerHTML = out;
 }
 
 /* ===================== 스텝 패널/리스트 ===================== */
@@ -537,19 +677,22 @@ function renderNow(){
   else{
     const o = info[cur];
     const head = `<div class="meta"><b>스텝 ${s.id}</b> · ${s.wf}. ${WF[s.wf]} › ${UO[s.uo]}${s.inf?' <span class="tag inf">문서에 없어 보완한 스텝</span>':''}</div>`;
+    const who = o.robots.length ? o.robots.map(r=>`<span class="rb" style="background:${RCOL[r]}">로봇 ${r+1}</span>`).join(' → ') : '';
+    const tline = `<div class="meta">시작 ${fmtT(o.start)} · 끝 ${fmtT(o.end)} (이 스텝 ${fmtT(o.dur)}) — 공정 시작 시점부터 잰 시각</div>`;
     if(s.type==='m' && s.a===s.b)
-      el.innerHTML = head + `<div class="big">🤖 로봇이 <u>${esc(s.item)}</u>을(를) <span class="pB">${UNITS[s.a].short}</span> 안에서 정위치에 놓습니다</div><div class="meta">${esc(s.text)}</div>`;
+      el.innerHTML = head + `<div class="big">${who} 이 <u>${esc(s.item)}</u>을(를) <span class="pB">${UNITS[s.a].short}</span> 안에서 정위치에 놓습니다</div><div class="meta">${esc(s.text)}</div>` + tline;
     else if(s.type==='m')
-      el.innerHTML = head + `<div class="big">🤖 로봇이 옮깁니다: <span class="pA">① ${UNITS[s.a].short}</span> → <span class="pB">② ${UNITS[s.b].short}</span></div>`+
+      el.innerHTML = head + `<div class="big">${who} 옮깁니다: <span class="pA">① ${UNITS[s.a].short}</span> → <span class="pB">② ${UNITS[s.b].short}</span></div>`+
         `<div class="meta">옮기는 물건: <b>${esc(s.item)}</b> · ${esc(s.text)}</div>`+
-        `<div class="meta">레일 이동: ${o.empty?`빈손으로 ${(o.empty/1000).toFixed(1)} m 가서 꺼낸 뒤, `:'제자리에서 꺼내 '}들고 ${(o.load/1000).toFixed(1)} m 이동 (레일 ${Math.round(o.x0)} → ${Math.round(o.x1)} mm 지점)</div>`;
+        `<div class="meta">${o.legs.length>1?`담당 구간이 달라 <b>${o.legs.length-1}번 넘겨줍니다</b>. `:''}집으러 가는 거리 ${(o.legs.reduce((a,l)=>a+l.app,0)/1000).toFixed(1)} m · 들고 이동 ${(o.legs.reduce((a,l)=>a+l.car,0)/1000).toFixed(1)} m</div>` + tline;
     else
-      el.innerHTML = head + `<div class="big">⚙ <span class="pB">${UNITS[s.a].short}</span> 장비가 작동합니다</div><div class="meta">${esc(s.text)} · 로봇은 레일 ${Math.round(o.x1)} mm 지점에서 대기</div>`;
+      el.innerHTML = head + `<div class="big">⚙ <span class="pB">${UNITS[s.a].short}</span> 장비가 작동합니다</div><div class="meta">${esc(s.text)} · 이 동안 로봇 3대는 다른 스텝을 진행할 수 있습니다</div>` + tline;
   }
   const S = stats(cur);
   document.getElementById('kDist').textContent = ((S.empty+S.load)/1000).toFixed(1);
   document.getElementById('kLoad').textContent = (S.load/1000).toFixed(1);
-  document.getElementById('kEmpty').textContent = (S.empty/1000).toFixed(1);
+  document.getElementById('kTime').textContent = fmtT(S.span);
+  document.getElementById('kHand').textContent = S.hand;
   document.getElementById('kMoves').textContent = S.moves;
   document.getElementById('pos').textContent = `스텝 ${cur+1} / ${steps.length}`;
   renderStages();
@@ -584,41 +727,28 @@ function renderTab(){
       const a=S.u[k], t=T.u[k];
       h += `<div class="barrow" style="opacity:${t.n?1:.45}"><div>${spPill(k)} ${UNITS[k].short}</div><div class="bar"><i style="left:0;width:${a.n/max*100}%;background:#1d2430"></i><i class="tot" style="width:${t.n/max*100}%"></i></div><div><b>${a.n}</b> <span style="color:#9aa3af">/ ${t.n}회</span></div><div class="brk">${t.n?`꺼냄 ${a.out} · 놓음 ${a.inn} · 작동 ${a.op}`:'이 경로에서 사용 안 함'}</div></div>`;
     }
-  } else if(tab==='mat'){
-    const uos = [...new Set(steps.map(s=>s.uo))], wfs = [...new Set(uos.map(u=>u[0]))], curUo = steps[cur] && steps[cur].uo;
-    const max = Math.max(1,...ids.flatMap(k=>uos.map(u=>T.u[k].byUo[u]||0)));
-    h += `<div class="hint" style="margin:0 0 6px">각 칸 = 그 단계에서 장비를 쓴 횟수 (<b>지금까지</b> <small>/ 단계 전체</small>). 색이 진할수록 많이 씀. 주황 테두리 = 지금 진행 중인 단계. 열 번호에 마우스를 올리면 단계 이름이 보입니다.</div><div style="overflow:auto"><table><tr><th class="l" rowspan="2">장비</th>`+
-      wfs.map(w=>`<th colspan="${uos.filter(u=>u[0]===w).length}">${w}. ${WF[w]}</th>`).join('')+`<th rowspan="2">합계</th></tr><tr>`+
-      uos.map(u=>`<th style="${u===curUo?'outline:2px solid #e8710a;outline-offset:-2px':''}" title="${UO[u]}">${u}</th>`).join('')+`</tr>`;
-    for(const k of ids){ if(!T.u[k].n) continue;
-      h += `<tr><td class="l">${spPill(k)} ${UNITS[k].short}</td>`+uos.map(u=>{ const c=S.u[k].byUo[u]||0, t=T.u[k].byUo[u]||0; return `<td style="background:rgba(232,113,10,${c?0.1+0.7*c/max:0})">${t?`${c||'<small>0</small>'}${c<t?`<small>/${t}</small>`:''}`:''}</td>`; }).join('')+`<td><b>${S.u[k].n}</b><small>/${T.u[k].n}</small></td></tr>`; }
-    h += `<tr><th class="l">진행한 스텝 수</th>`+uos.map(u=>`<th>${steps.filter((s,i)=>s.uo===u&&i<=cur).length}<small style="font-weight:400;color:#9aa3af">/${steps.filter(s=>s.uo===u).length}</small></th>`).join('')+`<th>${cur+1}/${steps.length}</th></tr></table></div>`;
-  } else if(tab==='line'){
-    const used = ids.filter(k=>T.u[k].n), N = steps.length, W=900, H=300, ml=34, mr=200, mt=10, mb=26;
-    const cum = {}; used.forEach(k=>cum[k]=[0]);
-    steps.forEach(s=>{ used.forEach(k=>{ const a=cum[k]; a.push(a[a.length-1] + ((s.a===k||s.b===k)?1:0)); }); });
-    const max = Math.max(1,...used.map(k=>cum[k][N])), X=i=>ml+(W-ml-mr)*i/Math.max(1,N), Y=v=>H-mb-(H-mt-mb)*v/max;
-    h += `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">`;
-    for(let v=0; v<=max; v+=Math.max(1,Math.ceil(max/6))) h += `<line x1="${ml}" x2="${W-mr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#eceff3"/><text x="${ml-6}" y="${Y(v)+3}" font-size="10" text-anchor="end" fill="#6b7685">${v}</text>`;
-    let pu=''; steps.forEach((s,i)=>{ if(s.uo!==pu){ pu=s.uo; h += `<line x1="${X(i)}" x2="${X(i)}" y1="${mt}" y2="${H-mb}" stroke="#dfe3e8" stroke-dasharray="2 3"/><text x="${X(i)+2}" y="${H-mb+12}" font-size="9" fill="#6b7685">${s.uo}</text>`; } });
-    // 끝 라벨 겹침 방지
-    const ends = used.map(k=>({k,y:Y(cum[k][N])})).sort((a,b)=>a.y-b.y); for(let i=1;i<ends.length;i++) if(ends[i].y-ends[i-1].y<11) ends[i].y=ends[i-1].y+11;
-    for(const k of used){
-      const pts = cum[k].map((v,i)=>`${X(i)},${Y(v)}`);
-      h += `<polyline points="${pts.join(' ')}" fill="none" stroke="${UNITS[k].c}" stroke-width="1.2" opacity=".3"/>`+
-           `<polyline points="${pts.slice(0,cur+2).join(' ')}" fill="none" stroke="${UNITS[k].c}" stroke-width="2.2"/>`;
-      const e = ends.find(o=>o.k===k);
-      h += `<line x1="${X(N)}" y1="${Y(cum[k][N])}" x2="${W-mr+8}" y2="${e.y}" stroke="${UNITS[k].c}" opacity=".5"/><text x="${W-mr+11}" y="${e.y+3}" font-size="10" fill="${UNITS[k].c}" font-weight="600">${UNITS[k].short} ${cum[k][cur+1]}/${cum[k][N]}</text>`;
-    }
-    h += `<line x1="${X(cur+1)}" x2="${X(cur+1)}" y1="${mt}" y2="${H-mb}" stroke="#1d2430" stroke-width="1.5"/></svg><div class="hint">가로축 = 프로토콜 스텝 순서(유닛오퍼레이션 경계 표시), 세로축 = 누적 사용 횟수. 굵은 선 = 현재 스텝까지, 옅은 선 = 전체.</div>`;
   } else {
-    const rows = Object.values(S.trans).sort((a,b)=>b.n-a.n || b.d-a.d);
-    const maxB = Math.max(1,...S.bins);
-    h += `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start"><div><h2>어디서 어디로 몇 번 옮겼나 (지금까지)</h2><table><tr><th class="l">출발</th><th class="l">도착</th><th>횟수</th><th>1회 거리(mm)</th><th>거리 합(m)</th></tr>`+
-      (rows.length ? rows.map(r=>`<tr><td class="l">${UNITS[r.a].short}</td><td class="l">${UNITS[r.b].short}</td><td><b>${r.n}</b></td><td>${r.d}</td><td>${(r.n*r.d/1000).toFixed(1)}</td></tr>`).join('') : '<tr><td colspan="5">아직 이송 없음</td></tr>')+`</table></div>`+
-      `<div><h2>레일 어느 구간을 많이 지나갔나 (500 mm 단위)</h2><table><tr><th>구간(mm)</th><th>통과</th><th class="l" style="min-width:160px"></th></tr>`+
-      S.bins.map((c,b)=>`<tr><td>${b*500}–${(b+1)*500}</td><td>${c}</td><td class="l"><div style="height:10px;width:${c/maxB*150}px;background:#e8710a;border-radius:2px"></div></td></tr>`).join('')+`</table>`+
-      `<div class="hint">지금까지 로봇 이동 ${((S.empty+S.load)/1000).toFixed(1)} m = 물건 들고 ${(S.load/1000).toFixed(1)} m + 빈손 ${(S.empty/1000).toFixed(1)} m<br>이 경로 전체로는 ${((T.empty+T.load)/1000).toFixed(1)} m (들고 ${(T.load/1000).toFixed(1)} / 빈손 ${(T.empty/1000).toFixed(1)}), 옮긴 횟수 ${T.moves}회<br>거리는 레일 방향(큐비컬 1칸 = ${PITCH} mm)만 계산합니다.</div></div></div>`;
+    // 배치 case 비교 — 같은 프로토콜을 case마다 로봇 3대로 돌려 결과를 견줍니다
+    const runs = CASES.map(c=>({c, r:simulate(layoutOfCase(c), steps)}));
+    const cur2 = simulate(L, steps);
+    const work = r => r.rob.reduce((a,x)=>a+x.busy,0);           // 로봇이 실제로 일한 시간 합계
+    const bestW = Math.min(...runs.map(o=>work(o.r)));
+    const bestM = Math.min(...runs.map(o=>o.r.makespan));
+    h += `<div class="hint" style="margin:0 0 8px">같은 프로토콜(스텝 ${steps.length}개)을 배치 case마다 <b>로봇 3대</b>로 돌린 결과입니다. 총 소요 시간은 <b>배양·PCR 같은 장비 동작 시간이 대부분</b>이라 배치를 바꿔도 거의 그대로입니다. 배치의 좋고 나쁨은 <b>로봇 작업 시간 합계</b>와 <b>넘겨준 횟수</b>로 보세요 (🏆 = 가장 적음).</div>`;
+    const row = (name, note, r, mark) => {
+      const w = work(r);
+      return `<tr style="${mark?'background:#fff3e6':''}"><td class="l">${mark?'▶ ':''}${name}${note?`<br><small style="color:#6b7685">${note}</small>`:''}</td>`+
+        `<td><b>${fmtT(w)}</b>${w===bestW?' 🏆':''}</td><td>${(w/bestW*100).toFixed(0)}%</td>`+
+        `<td>${r.handoffs}</td><td>${(r.distLoad/1000).toFixed(1)}</td><td>${(r.distEmpty/1000).toFixed(1)}</td>`+
+        `<td class="l">${r.rob.map((rb,i)=>`<span class="rb" style="background:${RCOL[i]}">R${i+1} ${fmtT(rb.busy)}</span>`).join(' ')}</td>`+
+        `<td>${fmtT(r.makespan)}${r.makespan===bestM?' 🏆':''}</td></tr>`;
+    };
+    h += `<div style="overflow:auto"><table><tr><th class="l">배치 case</th><th>로봇 작업 시간 합계</th><th>기준 대비</th><th>넘겨준 횟수</th><th>들고 이동(m)</th><th>집으러 이동(m)</th><th class="l">로봇별 가동 시간 (고를수록 좋음)</th><th>총 소요 시간<br><small style="font-weight:400">(배양 포함)</small></th></tr>`;
+    for(const {c,r} of runs) h += row(c.name, c.note, r, c.key===caseKey);
+    const edited = JSON.stringify([L.cols,L.top,L.bot]) !== JSON.stringify([caseOf(caseKey).cols, caseOf(caseKey).top, caseOf(caseKey).bot]);
+    if(edited) h += row('지금 화면의 배치 (직접 편집함)', '', cur2, true);
+    h += `</table></div>`;
+    h += `<div class="hint" style="margin-top:10px">이송 횟수는 어느 배치에서나 ${cur2.moves}회로 같습니다. 배치가 바꾸는 것은 <b>이동 거리·넘겨주는 횟수·로봇 간 일감 쏠림</b>입니다.<br><b>계산에 쓴 가정</b> — 레일 속도 ${VROB} mm/s, 집고 놓는 데 각 ${T_PICK}초, 큐비컬 한 칸 ${PITCH} mm, 장비 동작 시간은 스텝 설명에 적힌 값(overnight은 16시간, 시간이 적혀 있지 않으면 ${OP_DEFAULT}초). 로봇은 레일을 ${NR}등분해 맡고, 담당 구간을 넘는 이송은 경계에서 넘겨줍니다. 서로 다른 장비를 쓰는 스텝은 겹쳐서 진행합니다.</div>`;
   }
   el.innerHTML = h;
 }
@@ -628,20 +758,33 @@ function renderAll(scroll=true){ renderLayout(); renderNow(); markSteps(scroll);
 function go(i, animate){
   cancelAnimationFrame(animId);
   i = Math.max(-1, Math.min(steps.length-1, i));
-  const fwd = animate && i===cur+1 && steps[i] && steps[i].type==='m' && info[i].segs.length;
+  const fwd = animate && i===cur+1 && steps[i] && steps[i].type==='m' && info[i].legs.length;
   cur = i; renderAll();
   if(fwd) return animateStep(i);
   return Promise.resolve();
 }
 function speed(){ return +document.getElementById('speed').value; }
+// 이송 한 건을 구간(leg) 순서대로 애니메이션합니다. 맡은 로봇만 움직입니다.
 function animateStep(i){
   return new Promise(res=>{
-    const o = info[i], s = steps[i], total = o.empty+o.load, dur = (350 + total*0.35)/speed(), t0 = performance.now();
+    const o = info[i], s = steps[i];
+    const prev = i>0 ? info[i-1].pos.slice() : homePos();
+    const parts = [];
+    o.legs.forEach(lg=>{ parts.push({r:lg.r, from:prev[lg.r], to:lg.from, ld:false}); parts.push({r:lg.r, from:lg.from, to:lg.to, ld:true}); prev[lg.r] = lg.to; });
+    const total = parts.reduce((a,p)=>a+Math.abs(p.to-p.from),0) || 1;
+    const dur = (350 + total*0.35)/speed(), t0 = performance.now();
+    const base = i>0 ? info[i-1].pos.slice() : homePos();
     const tick = now => {
-      const d = Math.min(1,(now-t0)/dur)*total; let acc=0, x=o.x1, ld=true;
-      for(const [p,q,l] of o.segs){ const len=Math.abs(q-p); if(d<=acc+len){ x = p+(q-p)*((d-acc)/len); ld=!!l; break; } acc+=len; }
-      drawScara(x, d>=total ? s.b : (ld ? null : null), ld && d<total);
-      if(d<total && cur===i) animId = requestAnimationFrame(tick); else { if(cur===i) drawScara(o.x1, s.b, false); res(); }
+      const d = Math.min(1,(now-t0)/dur)*total;
+      const xs = base.slice(); let acc=0, act=-1, ld=false;
+      for(const p of parts){
+        const len = Math.abs(p.to-p.from);
+        if(d >= acc+len){ xs[p.r] = p.to; acc += len; continue; }
+        xs[p.r] = p.from + (p.to-p.from)*(len ? (d-acc)/len : 1); act = p.r; ld = p.ld; acc = Infinity; break;
+      }
+      drawRobots(xs, act<0 ? s.b : (ld ? s.b : s.a), act, ld);
+      if(d<total && cur===i) animId = requestAnimationFrame(tick);
+      else { if(cur===i) drawRobots(o.pos, s.b, o.legs.length?o.legs[o.legs.length-1].r:-1, false); res(); }
     };
     animId = requestAnimationFrame(tick);
   });
@@ -699,13 +842,26 @@ function refreshEdit(){
   const pk = document.getElementById('park');
   pk.style.display = editing ? 'block' : 'none';
   pk.innerHTML = '<span style="color:#6b7685;font-size:12px">미배치 보관함: </span>' + (L.park.length ? L.park.map(id=>`<span class="pk ${sel&&sel.id===id?'sel':''}" data-id="${id}" style="background:${GROUP[UNITS[id].g].fill}">${UNITS[id].short}${UNITS[id].span>1?' (2모듈)':''}</span>`).join('') : '<span style="color:#aab2bd">비어 있음</span>');
+  if(readyMode) return renderLayout();
   document.getElementById('editHint').innerHTML = sel ? `<b>「${UNITS[sel.id].short}」 선택됨</b> → 이제 옮길 칸을 클릭하세요. (레일에서 빼려면 아래 보관함을 클릭)` : '<b>① 옮길 장비를 클릭</b>하고 <b>② 놓을 칸을 클릭</b>하면 두 자리가 서로 바뀝니다. 2모듈 장비는 두 칸이 함께 움직입니다. 안 쓰는 장비는 아래 보관함에 둘 수 있습니다.';
   renderLayout();
 }
 
 /* ===================== 이벤트 ===================== */
 const $ = id => document.getElementById(id);
-$('layout').addEventListener('click', e=>{ if(!editing) return; const g=e.target.closest('.unit'); if(g) clickCell(g.dataset.row, +g.dataset.i); });
+$('layout').addEventListener('click', e=>{
+  const g = e.target.closest('.unit'); if(!g) return;
+  if(readyMode){ const id = L[g.dataset.row][+g.dataset.i]; if(id){ READY[id] = READY[id]?0:1; saveReady(); build(); renderAll(false); } return; }
+  if(editing) clickCell(g.dataset.row, +g.dataset.i);
+});
+$('readyBtn').onclick = ()=>{
+  readyMode = !readyMode; if(readyMode && editing) $('editBtn').click();
+  $('readyBtn').classList.toggle('on', readyMode);
+  $('readyBtn').textContent = readyMode ? '✔ 표시 완료' : '실물 준비 표시';
+  $('editHint').style.display = readyMode ? 'block' : (editing?'block':'none');
+  if(readyMode) $('editHint').innerHTML = '<b>장비를 클릭하면 「실물 준비 완료 ↔ 준비 전」이 바뀝니다.</b> 지금 값은 2026-12-28 기준 5세부·3세부 장비만 준비 완료로 넣어 둔 것이고, 바꾼 내용은 이 브라우저에만 저장됩니다.';
+  else refreshEdit();
+};
 $('park').addEventListener('click', e=>{
   const p = e.target.closest('.pk');
   if(p){ sel = (sel && sel.id===p.dataset.id) ? null : {id:p.dataset.id, from:'park'}; return refreshEdit(); }
@@ -714,7 +870,7 @@ $('park').addEventListener('click', e=>{
 $('editBtn').onclick = ()=>{ editing=!editing; sel=null; setPlaying(false); $('editBtn').classList.toggle('on',editing); $('editBtn').textContent = editing?'✔ 편집 완료':'배치 편집'; $('editTools').style.display = editing?'inline':'none'; $('editHint').style.display = editing?'block':'none'; refreshEdit(); };
 $('colPlus').onclick = ()=>{ if(L.cols>=10) return; L.cols++; L.top.push(null); L.bot.push(null); afterLayoutChange(); };
 $('colMinus').onclick = ()=>{ if(L.cols<=4) return; for(const r of ['top','bot']){ const b=blockAt(r,L.cols-1); toPark(b); L[r].pop(); } L.cols--; afterLayoutChange(); };
-$('resetLayout').onclick = ()=>{ L = JSON.parse(JSON.stringify(DEFAULT_LAYOUT)); sel=null; afterLayoutChange(); };
+$('resetLayout').onclick = ()=>{ L = layoutOfCase(caseOf(caseKey)); sel=null; afterLayoutChange(); };
 $('first').onclick = ()=>{ setPlaying(false); go(-1); };
 $('last').onclick  = ()=>{ setPlaying(false); go(steps.length-1); };
 $('prev').onclick  = ()=>{ setPlaying(false); go(cur-1); };
@@ -723,6 +879,14 @@ $('play').onclick  = ()=>{ if(playing) return setPlaying(false); if(cur>=steps.l
 $('stages').addEventListener('click', e=>{ const g=e.target.closest('.sg'); if(!g) return; const r=g.getBoundingClientRect(), n=+g.dataset.n; setPlaying(false); go(+g.dataset.start + Math.min(n-1, Math.floor((e.clientX-r.left)/r.width*n))); });
 $('steps').addEventListener('click', e=>{ const r=e.target.closest('.st'); if(r){ setPlaying(false); go(+r.dataset.i); } });
 $('tabs').addEventListener('click', e=>{ const b=e.target.closest('button'); if(!b) return; tab=b.dataset.t; document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('sel',x===b)); renderTab(); });
+function renderCaseSel(){
+  $('caseSel').innerHTML = CASES.map(c=>`<option value="${c.key}" ${c.key===caseKey?'selected':''}>${c.name}</option>`).join('');
+}
+$('caseSel').onchange = e=>{
+  caseKey = e.target.value; const c = caseOf(caseKey);
+  L = layoutOfCase(c); sel = null; setPlaying(false); cur = -1;
+  saveLayout(); build(); refreshEdit(); renderSteps(); renderAll(false);
+};
 $('inferred').onchange = e=>{ withInf = e.target.checked; resetProtocol(); };
 $('preset').onchange = e=>{ wfOn = new Set(e.target.value.split(',').map(Number)); resetProtocol(); };
 document.addEventListener('keydown', e=>{ if(e.target.tagName==='SELECT'||e.target.tagName==='INPUT') return; if(e.key==='ArrowRight') $('next').click(); else if(e.key==='ArrowLeft') $('prev').click(); else if(e.key===' '){ e.preventDefault(); $('play').click(); } });
@@ -730,7 +894,7 @@ function renderChips(){
   $('wfChips').innerHTML = Object.keys(WF).map(k=>`<span class="chip ${wfOn.has(+k)?'on':''}" data-k="${k}" title="${WF[k]}">${k}. ${WF[k]}</span>`).join('');
 }
 $('wfChips').addEventListener('click', e=>{ const c=e.target.closest('.chip'); if(!c) return; const k=+c.dataset.k; wfOn.has(k) ? wfOn.delete(k) : wfOn.add(k); resetProtocol(); });
-function resetProtocol(){ setPlaying(false); cancelAnimationFrame(animId); cur=-1; renderChips(); build(); renderSteps(); renderAll(false); }
+function resetProtocol(){ setPlaying(false); cancelAnimationFrame(animId); cur=-1; renderChips(); renderCaseSel(); build(); renderSteps(); renderAll(false); }
 
 resetProtocol(); refreshEdit();
 </script>
